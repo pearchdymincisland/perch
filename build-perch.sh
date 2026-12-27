@@ -1,5 +1,5 @@
 #!/bin/bash
-# Perch dark 7: notch companion for macOS 13+
+# Perch dark 7.1: notch companion for macOS 13+
 set -e
 APP="$HOME/Applications/Perch.app"
 TMP="$(mktemp -d)"
@@ -1613,7 +1613,7 @@ struct CoverLight: View {
     var flash: Double
     var still: Bool
     var body: some View {
-        let sweep = t.truncatingRemainder(dividingBy: 16) / 16
+        let sweep = t.truncatingRemainder(dividingBy: 30) / 30
         ZStack {
             LinearGradient(colors: [.white.opacity(0.10), .clear, .black.opacity(0.18)], startPoint: .top, endPoint: .bottom)
             if !still {
@@ -1766,7 +1766,8 @@ struct LiveWall: View {
                                 TimelineView(.everyMinute) { now in
                                     VStack(spacing: 4) {
                                         Text(now.date, format: .dateTime.weekday(.wide))
-                                            .font(.system(size: 13, weight: .semibold)).tracking(3)
+                                            .font(.system(size: 14, weight: .medium))
+                                            .opacity(0.6)
                                         Text(now.date, format: .dateTime.hour().minute())
                                             .font(.system(size: g.size.height * 0.095, weight: .light, design: .rounded))
                                     }
