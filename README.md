@@ -73,7 +73,7 @@ defaults delete local.perch
 
 ## Status
 
-Beta. Built and signed locally on macOS; the interface and motion are tuned by hand and still changing.
+1.0. Built and signed locally on macOS; the interface and motion are tuned by hand.
 
 ## License
 

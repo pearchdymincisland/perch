@@ -1,5 +1,5 @@
 #!/bin/bash
-# Perch dark 6: notch companion for macOS 13+
+# Perch 1.0: notch companion for macOS 13+
 set -e
 APP="$HOME/Applications/Perch.app"
 TMP="$(mktemp -d)"
