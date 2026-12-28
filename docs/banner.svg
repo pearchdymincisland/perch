@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-label="Perch: your Mac's notch, alive with the music you play">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#08090d"/>
+      <stop offset="0.55" stop-color="#11141c"/>
+      <stop offset="1" stop-color="#1c202c"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.2" cy="0.12" r="0.8">
+      <stop offset="0" stop-color="#ff9d5c" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#ff9d5c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.84" cy="0.9" r="0.75">
+      <stop offset="0" stop-color="#5a6cff" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#5a6cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cover" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffc27a"/>
+      <stop offset="0.5" stop-color="#e0567a"/>
+      <stop offset="1" stop-color="#5b43d6"/>
+    </linearGradient>
+    <linearGradient id="pill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0c0d12"/>
+      <stop offset="1" stop-color="#030407"/>
+    </linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+    <filter id="pillShadow" x="-20%" y="-50%" width="140%" height="220%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#000000" flood-opacity="0.6"/>
+    </filter>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="420" fill="url(#bg)"/>
+  <rect width="1200" height="420" fill="url(#glowA)"/>
+  <rect width="1200" height="420" fill="url(#glowB)"/>
+
+  <!-- ambient light on the "desktop" -->
+  <ellipse cx="240" cy="350" rx="260" ry="110" fill="#ff9d5c" opacity="0.10" filter="url(#soft)"/>
+  <ellipse cx="980" cy="360" rx="260" ry="110" fill="#5a6cff" opacity="0.12" filter="url(#soft)"/>
+
+  <!-- the island pill -->
+  <g filter="url(#pillShadow)">
+    <rect x="360" y="36" width="480" height="56" rx="28" fill="url(#pill)"/>
+  </g>
+  <rect x="360.5" y="36.5" width="479" height="55" rx="27.5" fill="none" stroke="#ffffff" stroke-opacity="0.1"/>
+
+  <!-- album art -->
+  <rect x="378" y="46" width="36" height="36" rx="9" fill="url(#cover)"/>
+  <circle cx="396" cy="64" r="11" fill="#000000" opacity="0.22"/>
+  <circle cx="396" cy="64" r="3.2" fill="#000000" opacity="0.35"/>
+
+  <!-- now playing -->
+  <text class="sans" x="426" y="62" font-size="14" font-weight="600" fill="#ffffff">Golden Hour</text>
+  <text class="sans" x="426" y="80" font-size="12" fill="#ffffff" fill-opacity="0.55">Now playing</text>
+
+  <!-- waveform -->
+  <g fill="#ffffff" fill-opacity="0.9">
+    <rect x="716" y="60" width="3" height="10" rx="1.5" opacity="0.55"/>
+    <rect x="724" y="53" width="3" height="24" rx="1.5" opacity="0.8"/>
+    <rect x="732" y="48" width="3" height="34" rx="1.5"/>
+    <rect x="740" y="56" width="3" height="18" rx="1.5" opacity="0.75"/>
+    <rect x="748" y="50" width="3" height="30" rx="1.5" opacity="0.95"/>
+    <rect x="756" y="58" width="3" height="14" rx="1.5" opacity="0.6"/>
+    <rect x="764" y="52" width="3" height="26" rx="1.5" opacity="0.85"/>
+    <rect x="772" y="62" width="3" height="8" rx="1.5" opacity="0.5"/>
+    <rect x="780" y="56" width="3" height="18" rx="1.5" opacity="0.7"/>
+    <rect x="788" y="60" width="3" height="10" rx="1.5" opacity="0.45"/>
+  </g>
+  <!-- progress -->
+  <rect x="378" y="88" width="444" height="2" rx="1" fill="#ffffff" fill-opacity="0.14"/>
+  <rect x="378" y="88" width="150" height="2" rx="1" fill="#ffffff" fill-opacity="0.8"/>
+
+  <!-- wordmark -->
+  <text class="sans" x="600" y="252" text-anchor="middle" font-size="92" font-weight="700" letter-spacing="-3" fill="#ffffff">Perch</text>
+  <text class="sans" x="600" y="298" text-anchor="middle" font-size="22" fill="#ffffff" fill-opacity="0.7">Your Mac&#8217;s notch, alive with the music you play.</text>
+  <text class="sans" x="600" y="348" text-anchor="middle" font-size="14" fill="#ffffff" fill-opacity="0.42" letter-spacing="1.5">MACOS 13+ · SWIFTUI + METAL · ONE COMMAND INSTALL</text>
+</svg>
