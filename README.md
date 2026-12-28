@@ -26,6 +26,8 @@ The script rebuilds and replaces `~/Applications/Perch.app` each time you run it
 - Desktop clock, now playing caption, album reflection, and cinematic crossfades between tracks.
 - Two backdrops: **Poster** (the staged room) and **Drift** (slowly turning soft focus).
 - Static and animated wallpaper modes that follow the music, with optional restore of your old wallpaper.
+- A file shelf under the open island: drop files, links or text onto it, optionally catch new AirDrops and downloads automatically, then drag them out, AirDrop, copy, open or reveal them in Finder.
+- An optional player card under the cover.
 
 **Environment**
 - Rain on the island glass and on the album cover with real droplet physics: beads fall, collide, merge, leave trails and drip off the cover edge.
@@ -37,12 +39,15 @@ The script rebuilds and replaces `~/Applications/Perch.app` each time you run it
 **Music**
 - Spotify and Apple Music playback, transport and progress.
 - Lyrics Mode synced to playback position (lyrics looked up from [lrclib.net](https://lrclib.net)).
+- Word-by-word glow on the current lyric line, paced to the line's timing.
 - Immersive theme: controls and accents take their colors from the artwork.
 
 **System**
 - Battery and charging alerts in the island.
 - CPU and RAM monitoring, optional on-screen widgets (Music, Album art, Clock, System, CPU and RAM).
 - Battery Saver and an automatic saver at 20% battery.
+- Mic and camera indicator dots when an app is using either device, and a popup when the audio output device changes.
+- A "Keep awake" button that stops the display from going to sleep.
 
 ## Controls
 

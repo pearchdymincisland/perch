@@ -1,5 +1,5 @@
 #!/bin/bash
-# Perch dark 7.1: notch companion for macOS 13+
+# Perch dark 6: notch companion for macOS 13+
 set -e
 APP="$HOME/Applications/Perch.app"
 TMP="$(mktemp -d)"
@@ -11,6 +11,11 @@ import SwiftUI
 import AppKit
 import MetalKit
 import IOKit.ps
+import QuickLookThumbnailing
+import IOKit.pwr_mgt
+import CoreAudio
+import CoreMediaIO
+import UniformTypeIdentifiers
 import ServiceManagement
 import Carbon.HIToolbox
 
@@ -39,6 +44,91 @@ final class Model: ObservableObject {
     var player: String?
     var artKey = ""
     var end: Date?
+    // the shelf remembers where files are; it never moves or copies them
+    @Published var files: [String] = (UserDefaults.standard.stringArray(forKey: "shelfFiles") ?? []).filter({ FileManager.default.fileExists(atPath: $0) }) {
+        didSet { UserDefaults.standard.set(files, forKey: "shelfFiles") }
+    }
+    @Published var dropping = false
+    @Published var mic = false
+    @Published var camera = false
+    @Published var awake = false
+    @Published var watch: Date?
+    var assertion = IOPMAssertionID(0)
+    var output: AudioObjectID?
+    func toggleAwake() {
+        if awake { IOPMAssertionRelease(assertion); awake = false; return }
+        let made = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Perch Keep Awake" as CFString, &assertion)
+        awake = made == kIOReturnSuccess
+    }
+    var elapsed: String {
+        let t = Int(Date().timeIntervalSince(watch ?? Date()))
+        return String(format: "%d:%02d", t / 60, t % 60)
+    }
+    func sense() {
+        let d = UserDefaults.standard
+        let dots = d.object(forKey: "privacyDots") as? Bool ?? true
+        let m = dots && Sensors.micInUse()
+        let c = dots && Sensors.cameraInUse()
+        if mic != m { mic = m }
+        if camera != c { camera = c }
+        let now = Sensors.device(kAudioHardwarePropertyDefaultOutputDevice)
+        if let before = output, before != now, d.object(forKey: "devicePopup") as? Bool ?? true {
+            let news = Sensors.name(now)
+            alert = news
+            onAlert?()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if self.alert == news { self.alert = nil } }
+        }
+        output = now
+    }
+    var since: Date?
+    var seen: Set<String> = []
+    // AirDrop saves into Downloads, so new arrivals there go straight onto the shelf
+    func catchArrivals() {
+        let d = UserDefaults.standard
+        guard d.bool(forKey: "arrivals"), d.object(forKey: "shelf") as? Bool ?? true else { since = nil; return }
+        guard let start = since else { since = Date(); return }
+        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let list = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.addedToDirectoryDateKey], options: .skipsHiddenFiles)) ?? []
+        for url in list {
+            if ["download", "crdownload", "part"].contains(url.pathExtension) || files.contains(url.path) || seen.contains(url.path) { continue }
+            let added = (try? url.resourceValues(forKeys: [.addedToDirectoryDateKey]))?.addedToDirectoryDate ?? .distantPast
+            if added > start {
+                files.append(url.path)
+                seen.insert(url.path) // removing it from the shelf keeps it off
+                onAlert?()
+            }
+        }
+    }
+    var showsShelf: Bool { (UserDefaults.standard.object(forKey: "shelf") as? Bool ?? true) && (dropping || !files.isEmpty) }
+    var openHeight: CGFloat { showsShelf ? 372 : 266 }
+    func add(_ path: String) {
+        DispatchQueue.main.async { if !self.files.contains(path) { self.files.append(path) } }
+    }
+    // links and text are saved as small files so they drag out like anything else
+    func note(_ name: String, _ ext: String, _ data: Data) {
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Perch/Shelf")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let safe = String(name.prefix(30)).components(separatedBy: CharacterSet(charactersIn: "/:\n")).joined(separator: " ")
+        let file = folder.appendingPathComponent("\(safe) \(Int(Date().timeIntervalSince1970)).\(ext)")
+        if (try? data.write(to: file)) != nil { add(file.path) }
+    }
+    func keep(_ providers: [NSItemProvider]) {
+        for item in providers {
+            if item.canLoadObject(ofClass: URL.self) {
+                _ = item.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url = url else { return }
+                    if url.isFileURL { self.add(url.path); return }
+                    if let data = try? PropertyListSerialization.data(fromPropertyList: ["URL": url.absoluteString], format: .xml, options: 0) {
+                        self.note(url.host ?? "Link", "webloc", data)
+                    }
+                }
+            } else if item.canLoadObject(ofClass: String.self) {
+                _ = item.loadObject(ofClass: String.self) { text, _ in
+                    if let text = text { self.note(text, "txt", Data(text.utf8)) }
+                }
+            }
+        }
+    }
     @Published var alert: String?
     var onAlert: (() -> Void)?
     var wasCharging: Bool?
@@ -93,7 +183,7 @@ final class Model: ObservableObject {
         playing = found?.1[2] == "playing"
         guard let (name, p) = found else { art = nil; artKey = ""; return }
         status = "Connected to the \(name) app"
-        let key = name + p[0] + p[1] + p[3]
+        let key = name + p[0] + p[1] + p[3] + p[4]
         let auto = UserDefaults.standard.object(forKey: "auto") as? Bool ?? true
         if key == artKey || (!auto && art != nil) { return }
         artKey = key
@@ -110,7 +200,7 @@ final class Model: ObservableObject {
     }
     func use(_ data: Data?) {
         guard let data = data, let image = NSImage(data: data),
-              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { artKey = ""; return }
         var px = [UInt8](repeating: 0, count: 16)
         px.withUnsafeMutableBytes { buffer in
             let c = CGContext(data: buffer.baseAddress, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
@@ -141,7 +231,7 @@ final class Model: ObservableObject {
             remaining = max(0, Int(e.timeIntervalSince(now).rounded()))
             if remaining == 0 { end = nil; NSSound(named: "Glass")?.play() }
         }
-        if ticks % 10 == 0 { refresh() }
+        if ticks % (Live.shared.covered ? 10 : 2) == 0 { refresh() }
         if ticks % 3 == 0 {
             let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
             for source in IOPSCopyPowerSourcesList(info).takeRetainedValue() as [CFTypeRef] {
@@ -178,6 +268,8 @@ final class Model: ObservableObject {
         }
         let pausedNow = prefs.bool(forKey: "fxOff") || (auto && fullscreen)
         if prefs.bool(forKey: "paused") != pausedNow { prefs.set(pausedNow, forKey: "paused") }
+        if ticks % 2 == 0 { catchArrivals() }
+        if ticks % 2 == 0 { sense() }
         MediaKeys.active = player != nil
         MediaKeys.start()
         Wallpaper.sync(self)
@@ -960,6 +1052,19 @@ final class Live: ObservableObject {
     var frames: [NSRect] = []
     // True while every wallpaper window is hidden or fully covered by other windows, so the animation can stop.
     @Published var covered = false
+    static func desktopHidden() -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        let mine = ProcessInfo.processInfo.processIdentifier
+        let big = list.compactMap { w -> CGSize? in
+            guard w[kCGWindowLayer as String] as? Int == 0, w[kCGWindowOwnerPID as String] as? Int32 != mine,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat], let width = b["Width"], let height = b["Height"] else { return nil }
+            return CGSize(width: width, height: height)
+        }
+        // hidden when every screen has a window filling most of it
+        return NSScreen.screens.allSatisfy { screen in
+            big.contains { $0.width >= screen.frame.width * 0.85 && $0.height >= screen.frame.height * 0.75 }
+        }
+    }
     private var softKey = ""
     private var softArt: NSImage?
     // The blurred backdrop is drawn once per artwork instead of on every body evaluation.
@@ -974,10 +1079,11 @@ final class Live: ObservableObject {
         return small
     }
     @objc private func occlusionChanged() {
-        let coveredNow = windows.contains { !$0.occlusionState.contains(.visible) }
+        let coveredNow = Live.desktopHidden()
         if coveredNow != covered { covered = coveredNow }
     }
     func sync(_ m: Model) {
+        occlusionChanged()
         let d = UserDefaults.standard
         let live = d.bool(forKey: "wall") && d.string(forKey: "wallMode") == "live"
         let on = live || d.bool(forKey: "wallRain") || d.bool(forKey: "lyrics")
@@ -1034,7 +1140,7 @@ struct WallRain: View {
                 }
                 .allowsHitTesting(false)
             } else {
-                TimelineView(.animation(minimumInterval: low ? 0.1 : 1.0 / 30)) { frame in
+                TimelineView(.animation(minimumInterval: low ? 0.1 : 1.0 / 20)) { frame in
                     Canvas { c, size in
                         draw(c, size, CGFloat(frame.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600)))
                     }
@@ -1347,14 +1453,16 @@ final class Lyrics: ObservableObject {
     var position: Double { base + (playing ? Date().timeIntervalSince(read) : 0) }
 
     static func side(_ h: CGFloat) -> CGFloat {
-        h * 0.34 * CGFloat(UserDefaults.standard.object(forKey: "artScale") as? Double ?? 1)
+        h * 0.31 * CGFloat(UserDefaults.standard.object(forKey: "artScale") as? Double ?? 1)
     }
     func tick(_ m: Model) {
         let d = UserDefaults.standard
         let on = d.bool(forKey: "lyrics")
-        controls(m, on)
+        let d2 = UserDefaults.standard
+        let poster = d2.bool(forKey: "wall") && d2.string(forKey: "wallMode") == "live" && (d2.object(forKey: "playerCard") as? Bool ?? true)
+        controls(m, on || poster)
         guard on, let p = m.player else { return }
-        if playing != m.playing || Date().timeIntervalSince(read) > 2 {
+        if playing != m.playing || Date().timeIntervalSince(read) > (Live.shared.covered && !d.bool(forKey: "pinned") ? 15 : 2) {
             if let text = m.run("tell application \"\(p)\" to return (player position as text)")?.stringValue,
                let value = Double(text.replacingOccurrences(of: ",", with: ".")) {
                 base = value
@@ -1409,13 +1517,17 @@ final class Lyrics: ObservableObject {
     // clickable buttons need their own panel: the wallpaper window ignores the mouse
     func controls(_ m: Model, _ on: Bool) {
         let frames = on ? NSScreen.screens.map { $0.frame } : []
-        let now = "\(frames) \(Lyrics.side(1000))"
+        let words = UserDefaults.standard.bool(forKey: "lyrics")
+        let now = "\(frames) \(Lyrics.side(1000)) \(words)"
         if now == layout { return }
         layout = now
         panels.forEach { $0.orderOut(nil) }
         panels = frames.map { f in
-            let y = f.maxY - f.height * 0.08 - Lyrics.side(f.height) - 66
-            let panel = NSPanel(contentRect: NSRect(x: f.midX - 90, y: y, width: 180, height: 56), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            // below the cover: near the top with lyrics, around the centre without
+            let scale = CGFloat(UserDefaults.standard.object(forKey: "artScale") as? Double ?? 1)
+            let bottom = words ? f.height * 0.08 + Lyrics.side(f.height) : f.height * (0.5 + 0.21 * scale)
+            let y = f.maxY - bottom - 140
+            let panel = NSPanel(contentRect: NSRect(x: f.midX - 160, y: y, width: 320, height: 126), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
             panel.isOpaque = false
@@ -1435,13 +1547,58 @@ final class FirstMouseHost<V: View>: NSHostingView<V> {
 struct LyricControls: View {
     @ObservedObject var m: Model
     var body: some View {
-        HStack(spacing: 22) {
-            GlassButton(name: "backward.fill", art: m.art) { m.send("previous track") }.scaleEffect(0.9)
-            GlassButton(name: m.playing ? "pause.fill" : "play.fill", art: m.art) { m.send("playpause") }.scaleEffect(1.35)
-            GlassButton(name: "forward.fill", art: m.art) { m.send("next track") }.scaleEffect(0.9)
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        VStack(spacing: 6) {
+            Text(m.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            Text(m.artist).font(.system(size: 12)).opacity(0.65).lineLimit(1)
+            ProgressRow(m: m, onDesktop: true)
+            HStack(spacing: 30) {
+                GlassButton(name: "backward.fill", art: nil) { m.send("previous track") }
+                GlassButton(name: m.playing ? "pause.fill" : "play.fill", art: nil) { m.send("playpause") }.scaleEffect(1.2)
+                GlassButton(name: "forward.fill", art: nil) { m.send("next track") }
+            }
         }
-        .frame(width: 180, height: 56)
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .frame(width: 320, height: 126)
+        .background(ZStack {
+            Frost(radius: 24)
+            LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.02), .white.opacity(0.07)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            shape.strokeBorder(Glass.rim)
+        }.clipShape(shape))
         .foregroundColor(.white)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+struct KaraokeLine: View {
+    var text: String
+    var start: Double
+    var next: Double
+    var size: CGFloat
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20)) { _ in
+            glow(Lyrics.shared.position + 0.2 - start)
+        }
+    }
+    func glow(_ elapsed: Double) -> Text {
+        let words = text.split(separator: " ").map(String.init)
+        let letters = Double(max(1, words.reduce(0) { $0 + $1.count + 1 }))
+        // roughly how long the line takes to sing, never longer than the gap
+        let length = max(0.6, min((next - start) * 0.92, letters * 0.085 + 0.4))
+        var done = 0.0
+        var result = Text("")
+        for (i, word) in words.enumerated() {
+            let share = Double(word.count + 1) / letters * length
+            let p = min(1, max(0, (elapsed - done) / share))
+            let soft = p * p * (3 - 2 * p)
+            let lift = CGFloat(sin(p * Double.pi)) * size * 0.09
+            let piece = Text(i == words.count - 1 ? word : word + " ")
+                .foregroundColor(.white.opacity(0.32 + 0.68 * soft))
+                .baselineOffset(lift)
+            result = result + piece
+            done += share
+        }
+        return result
     }
 }
 
@@ -1452,6 +1609,7 @@ struct LyricsView: View {
     @AppStorage("lyricAnim") var animate = true
     @AppStorage("lyricSize") var size = 24.0
     @AppStorage("lyricAlpha") var alpha = 1.0
+    @AppStorage("lyricWords") var byWord = true
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
@@ -1466,7 +1624,14 @@ struct LyricsView: View {
                 ForEach(first..<max(first, last), id: \.self) { i in
                     if i < store.lines.count {
                         let active = i == current && highlight
-                        Text(store.lines[i].text)
+                        Group {
+                            if active && byWord && animate {
+                                KaraokeLine(text: store.lines[i].text, start: store.lines[i].at,
+                                    next: i + 1 < store.lines.count ? store.lines[i + 1].at : store.lines[i].at + 5, size: CGFloat(size))
+                            } else {
+                                Text(store.lines[i].text)
+                            }
+                        }
                             .font(.system(size: CGFloat(size), weight: active ? .bold : .medium))
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
@@ -1479,163 +1644,17 @@ struct LyricsView: View {
             .frame(maxWidth: 800)
             .padding(.horizontal, 40)
             .opacity(alpha)
-            .animation(animate ? .easeInOut(duration: 0.45) : nil, value: current)
-        }
-    }
-}
-
-// MARK: - Design system
-// One set of tokens governs colour, type, spacing and motion so every surface reads as the same product.
-enum Theme {
-    // Surfaces, deepest to lightest
-    static let ink = Color(red: 0.030, green: 0.032, blue: 0.040)
-    static let charcoal = Color(red: 0.066, green: 0.070, blue: 0.084)
-    static let graphite = Color(red: 0.104, green: 0.110, blue: 0.130)
-    static let hairline = Color.white.opacity(0.07)
-    static let panel = Color.white.opacity(0.045)
-
-    // Type scale
-    static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded) }
-    static func title(_ size: CGFloat = 16) -> Font { .system(size: size, weight: .semibold) }
-    static func body(_ size: CGFloat = 13) -> Font { .system(size: size, weight: .regular) }
-    static func label(_ size: CGFloat = 11) -> Font { .system(size: size, weight: .semibold) }
-    static func digits(_ size: CGFloat = 12) -> Font { .system(size: size, weight: .medium).monospacedDigit() }
-
-    // Spacing scale
-    static let xs: CGFloat = 4, s: CGFloat = 8, m: CGFloat = 12, l: CGFloat = 16, xl: CGFloat = 24
-    // Corner radii
-    static let rSmall: CGFloat = 8, rCard: CGFloat = 14, rPanel: CGFloat = 24, rIsland: CGFloat = 28
-}
-
-// Motion language: one spring family for interface changes, one slow curve for ambient life.
-enum Motion {
-    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    static var soft: Animation? { reduced ? nil : .spring(response: 0.5, dampingFraction: 0.82) }
-    static var snap: Animation? { reduced ? nil : .spring(response: 0.34, dampingFraction: 0.86) }
-    static var fade: Animation? { reduced ? nil : .easeInOut(duration: 0.9) }
-    static func soft(_ speed: Double) -> Animation? {
-        reduced ? nil : .spring(response: 0.5 / max(0.3, speed), dampingFraction: 0.82)
-    }
-}
-
-// Fine film grain keeps large gradients from banding and gives the scene a physical texture. Generated once.
-enum Grain {
-    static let tile: NSImage = {
-        let n = 128
-        var bytes = [UInt8](repeating: 0, count: n * n * 4)
-        var seed: UInt32 = 0x9E3779B9
-        for i in 0..<(n * n) {
-            seed = seed &* 1664525 &+ 1013904223
-            let v = UInt8(truncatingIfNeeded: seed >> 24)
-            bytes[i * 4] = v; bytes[i * 4 + 1] = v; bytes[i * 4 + 2] = v; bytes[i * 4 + 3] = 255
-        }
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
-              let cg = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n * 4,
-                               space: CGColorSpaceCreateDeviceRGB(),
-                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                               provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else {
-            return NSImage(size: NSSize(width: 1, height: 1))
-        }
-        return NSImage(cgImage: cg, size: NSSize(width: n, height: n))
-    }()
-}
-
-// MARK: - Desktop backdrop
-
-// The room around the artwork. Layers, back to front:
-// deep base gradient, three slow light bodies in the album's palette, the artwork pushed far out of focus and
-// faded into the field, a slow band of light crossing the scene, darkness, vignette, film grain.
-struct Backdrop: View {
-    var art: NSImage
-    var key: String
-    var colors: [Color]
-    var size: CGSize
-    var t: Double
-    var shade: Double
-
-    var body: some View {
-        let w = size.width, h = size.height
-        let side = max(w, h)
-        let still = Motion.reduced
-        let time = still ? 0 : t
-        ZStack {
-            // 1. deep base: ink at the bottom, lifted by the album's own colours at the top
-            LinearGradient(colors: [Theme.charcoal, Theme.ink], startPoint: .top, endPoint: .bottom)
-            LinearGradient(colors: [colors[0].opacity(0.22), .clear, colors[1].opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                .blendMode(.plusLighter)
-
-            // 2. three slow light bodies in the album's palette, each on its own orbit
-            ForEach(0..<3, id: \.self) { i in
-                let c = colors[i % colors.count]
-                let p = time / (41 + Double(i) * 11) + Double(i) * 2.1
-                let r = side * (0.62 + 0.12 * Double(i))
-                let strength: Double = [0.40, 0.28, 0.22][i]
-                RadialGradient(colors: [c.opacity(strength), c.opacity(strength * 0.25), .clear], center: .center, startRadius: 0, endRadius: r / 2)
-                    .frame(width: r, height: r)
-                    .offset(x: cos(p) * w * (0.22 + 0.05 * Double(i)), y: sin(p * 0.8) * h * 0.2)
-                    .saturation(1.45)
-                    .blendMode(.screen)
-            }
-
-            // 3. the artwork itself, pushed far out of focus and faded into the field
-            Image(nsImage: Art.blurred(art, key, 900, 2.5)).resizable().interpolation(.high)
-                .frame(width: side * 1.35, height: side * 1.35)
-                .scaleEffect(1.08 + 0.035 * sin(time / 43))
-                .offset(x: sin(time / 37) * side * 0.02, y: cos(time / 31) * side * 0.014)
-                .saturation(0.72)
-                .opacity(0.58)
-                .mask(RadialGradient(colors: [.black, .black.opacity(0.72), .clear], center: .center, startRadius: side * 0.08, endRadius: side * 0.62))
-
-            // 4. a single slow band of light crossing the scene
-            LinearGradient(colors: [.clear, .white.opacity(0.055), .clear], startPoint: .top, endPoint: .bottom)
-                .frame(width: w * 0.42, height: h * 2)
-                .rotationEffect(.degrees(24))
-                .offset(x: CGFloat(sin(time / 53)) * w * 0.5)
-                .blendMode(.plusLighter)
-
-            // 5. subject darkness controls how far the room falls back to black
-            Color.black.opacity(shade)
-
-            // 6. vignette keeps the eye on the centre
-            RadialGradient(colors: [.clear, .black.opacity(0.62)], center: .center, startRadius: side * 0.18, endRadius: side * 0.68)
-            LinearGradient(colors: [.black.opacity(0.5), .clear, .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-        }
-        .frame(width: w, height: h)
-        .overlay { Image(nsImage: Grain.tile).resizable(resizingMode: .tile).opacity(0.05).blendMode(.overlay) }
-        .clipped()
-    }
-}
-
-// Light moving over the face of the cover: specular sweep plus a top-lit falloff, so the card feels like an object.
-struct CoverLight: View {
-    var size: CGFloat
-    var t: Double
-    var flash: Double
-    var still: Bool
-    var body: some View {
-        let sweep = t.truncatingRemainder(dividingBy: 30) / 30
-        ZStack {
-            LinearGradient(colors: [.white.opacity(0.10), .clear, .black.opacity(0.18)], startPoint: .top, endPoint: .bottom)
-            if !still {
-                LinearGradient(colors: [.clear, .white.opacity(0.20), .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: size * 0.55, height: size * 2.2)
-                    .rotationEffect(.degrees(20))
-                    .offset(x: (sweep * 2.2 - 1.1) * size)
-                    .blendMode(.plusLighter)
-            }
-            if flash > 0 {
-                Color(red: 0.75, green: 0.85, blue: 1).opacity(0.45 * flash).blendMode(.plusLighter)
-            }
+            .animation(animate ? .spring(response: 0.6, dampingFraction: 0.85) : nil, value: current)
         }
     }
 }
 
 enum Art {
-    static var cache: [String: NSImage] = [:]
+    static var cache: [String: (NSImage, NSImage)] = [:]
     // blur once per song and reuse it, so moving it costs almost nothing
     static func blurred(_ art: NSImage, _ key: String, _ pixels: CGFloat, _ radius: Double) -> NSImage {
-        let id = "\(key)|\(pixels)|\(radius)"
-        if let hit = cache[id] { return hit }
+        let id = "\(ObjectIdentifier(art))|\(pixels)|\(radius)"
+        if let hit = cache[id], hit.0 === art { return hit.1 }
         guard let cg = art.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return art }
         let scale = pixels / CGFloat(cg.width)
         let small = CIImage(cgImage: cg).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
@@ -1643,7 +1662,7 @@ enum Art {
         guard let out = CIContext().createCGImage(soft, from: small.extent) else { return art }
         let image = NSImage(cgImage: out, size: small.extent.size)
         if cache.count > 8 { cache.removeAll() }
-        cache[id] = image
+        cache[id] = (art, image)
         return image
     }
 }
@@ -1652,13 +1671,46 @@ struct Arrive: ViewModifier {
     var delay: Double
     @State var here = false
     func body(content: Content) -> some View {
-        let still = Motion.reduced
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         content
             .opacity(here || still ? 1 : 0)
-            .scaleEffect(here || still ? 1 : 0.97)
-            .offset(y: here || still ? 0 : 10)
-            .blur(radius: here || still ? 0 : 2)
-            .onAppear { withAnimation(Motion.soft?.delay(delay)) { here = true } }
+            .scaleEffect(here || still ? 1 : 0.95)
+            .offset(y: here || still ? 0 : 12)
+            .onAppear { withAnimation(.spring(response: 0.7, dampingFraction: 0.82).delay(delay)) { here = true } }
+    }
+}
+
+// the cover becomes the room: a huge soft copy of itself, lit and shaded
+struct Poster: View {
+    var art: NSImage
+    var key: String
+    var colors: [Color]
+    var size: CGSize
+    var t: Double
+    var shade: Double
+
+    var body: some View {
+        let side = max(size.width, size.height)
+        ZStack {
+            Image(nsImage: Art.blurred(art, key, 900, 2.5)).resizable().interpolation(.high)
+                .frame(width: side, height: side)
+                .scaleEffect(1.16 + 0.05 * sin(t / 23))
+                .offset(x: sin(t / 31) * side * 0.025, y: cos(t / 27) * side * 0.018)
+                .saturation(0.85)
+            LinearGradient(colors: [colors[0].opacity(0.55), .clear, colors[1].opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            ForEach(0..<2, id: \.self) { i in
+                let phase = t / (17 + Double(i) * 6) + Double(i) * 3
+                RadialGradient(colors: [colors[i].opacity(0.5), .clear], center: .center, startRadius: 0, endRadius: side * 0.35)
+                    .frame(width: side * 0.7, height: side * 0.7)
+                    .offset(x: cos(phase) * side * 0.3, y: sin(phase) * side * 0.18)
+                    .blendMode(.plusLighter)
+            }
+            Color.black.opacity(shade)
+            RadialGradient(colors: [.clear, .black.opacity(0.5)], center: .center, startRadius: side * 0.2, endRadius: side * 0.66)
+            LinearGradient(colors: [.black.opacity(0.35), .clear, .clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
     }
 }
 
@@ -1694,100 +1746,55 @@ struct LiveWall: View {
                 if ((sync && mode == "live") || lyrics) && m.wallArt == nil {
                     ZStack {
                         RadialGradient(colors: [Color(red: 0.13, green: 0.15, blue: 0.2), Color(white: 0.04)], center: .center, startRadius: 0, endRadius: g.size.width * 0.6)
-                        VStack(spacing: 14) {
-                            Image(systemName: "music.note").font(.system(size: 40, weight: .light)).symbolRenderingMode(.hierarchical)
+                        VStack(spacing: 10) {
+                            Image(systemName: "music.note").font(.system(size: 44, weight: .light))
                             Text("Play something").font(.system(size: 17, weight: .medium))
-                            Text("Perch will build a room around your music").font(.system(size: 12)).opacity(0.7)
-                        }.foregroundColor(.white.opacity(0.45)).modifier(Arrive(delay: 0.1))
+                        }.foregroundColor(.white.opacity(0.45))
                     }.transition(.opacity)
                 }
                 if (sync && mode == "live") || lyrics, let art = m.wallArt {
                     let soft = live.soft(art, m.wallShown)
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !move || low || paused || live.covered)) { line in
-                        let raw = line.date.timeIntervalSinceReferenceDate
-                        let still = !move || Motion.reduced
-                        let t = still ? 0 : raw
+                    TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !move || low || paused || live.covered)) { line in
+                        let t = line.date.timeIntervalSinceReferenceDate
+                        let side = max(g.size.width, g.size.height)
                         let cover: CGFloat = lyrics ? Lyrics.side(g.size.height) : g.size.height * 0.42 * CGFloat(artScale)
                         let lift: CGFloat = lyrics ? g.size.height * 0.42 - cover / 2 : 0
-                        let fl = flash(raw)
-                        let side = max(g.size.width, g.size.height)
-                        let colors = m.colors
-                        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
                         ZStack {
                             if backdrop == "poster" {
-                                Backdrop(art: art, key: m.wallShown, colors: m.colors, size: g.size,
-                                         t: t, shade: bgDark * 0.4 + (night ? dark * 0.22 : 0) + (lyrics ? 0.18 : 0))
+                                Poster(art: art, key: m.wallShown, colors: m.colors, size: g.size, t: t, shade: bgDark * 0.45 + (night ? dark * 0.25 : 0) + (lyrics ? 0.15 : 0))
                             } else {
-                                ZStack {
-                                    Image(nsImage: soft).resizable().interpolation(.high)
-                                        .frame(width: side * 1.5, height: side * 1.5)
-                                        .rotationEffect(.degrees(t * 2))
-                                    Color.black.opacity(bgDark)
-                                    Image(nsImage: Grain.tile).resizable(resizingMode: .tile).opacity(0.05).blendMode(.overlay)
-                                }
+                                Image(nsImage: soft).resizable().interpolation(.high)
+                                    .frame(width: side * 1.5, height: side * 1.5)
+                                    .rotationEffect(.degrees(t * 2))
+                                Color.black.opacity(bgDark)
                             }
-                            // the cover lights the room around it
+                            // soft halo of the cover's own light
                             Image(nsImage: Art.blurred(art, m.wallShown, 96, 12)).resizable()
-                                .frame(width: cover * 1.7, height: cover * 1.7)
-                                .mask(RadialGradient(colors: [.black, .clear], center: .center, startRadius: cover * 0.32, endRadius: cover * 0.85))
-                                .opacity(0.42 + 0.08 * sin(t / 5) + 0.2 * fl)
-                                .blendMode(.screen)
+                                .frame(width: cover * 1.5, height: cover * 1.5)
+                                .mask(RadialGradient(colors: [.black, .clear], center: .center, startRadius: cover * 0.3, endRadius: cover * 0.75))
+                                .opacity(0.5 + 0.1 * sin(t / 5))
                                 .offset(y: -lift)
-                            VStack(spacing: 0) {
-                                Image(nsImage: art).resizable()
-                                    .frame(width: cover, height: cover)
-                                    .overlay { CoverLight(size: cover, t: t, flash: fl, still: still) }
-                                    .clipShape(shape)
-                                    .overlay(shape.strokeBorder(Glass.rim))
-                                    .overlay(alignment: .top) { if artWater && !paused { ArtRain(art: art, side: cover, screen: g.size, lift: lift) } }
-                                    .shadow(color: .black.opacity(0.5), radius: 12, y: 10)
-                                    .shadow(color: colors[0].opacity(0.35), radius: 60, y: 30)
-                                    .shadow(color: .black.opacity(0.6), radius: 70, y: 44)
-                                if !lyrics {
-                                    // the lit lower edge of the cover, mirrored onto the stage
-                                    Image(nsImage: art).resizable()
-                                        .frame(width: cover, height: cover)
-                                        .scaleEffect(x: 1, y: -1)
-                                        .frame(width: cover, height: cover * 0.26, alignment: .top)
-                                        .clipped()
-                                        .blur(radius: 6)
-                                        .opacity(0.2)
-                                        .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
-                                }
-                            }
-                            .rotation3DEffect(.degrees(sin(t / 9) * 1.2), axis: (x: 1, y: 1, z: 0), perspective: 0.5)
-                            .offset(y: (lyrics ? 0 : sin(t / 4.2) * 5) - lift)
-                            .modifier(Arrive(delay: 0.2))
-                            // lightning lights the whole room, not only the cover
-                            if fl > 0 {
-                                Color(red: 0.72, green: 0.82, blue: 1).opacity(0.14 * fl).blendMode(.plusLighter).allowsHitTesting(false)
-                            }
+                            Image(nsImage: art).resizable()
+                                .frame(width: cover, height: cover)
+                                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Glass.rim))
+                                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(red: 0.75, green: 0.85, blue: 1).opacity(0.4 * flash(t))).blendMode(.plusLighter))
+                                .shadow(color: .black.opacity(0.45), radius: 10, y: 8)
+                                .shadow(color: .black.opacity(0.55), radius: 55, y: 34)
+                                .overlay(alignment: .top) { if artWater && !paused && !live.covered { ArtRain(art: art, side: cover, screen: g.size, lift: lift) } }
+                                .modifier(Arrive(delay: 0.2))
+                                .offset(y: (lyrics ? 0 : sin(t / 3) * 6) - lift)
                             if clock && !lyrics && backdrop == "poster" {
                                 TimelineView(.everyMinute) { now in
-                                    VStack(spacing: 4) {
-                                        Text(now.date, format: .dateTime.weekday(.wide))
-                                            .font(.system(size: 14, weight: .medium))
-                                            .opacity(0.6)
-                                        Text(now.date, format: .dateTime.hour().minute())
-                                            .font(.system(size: g.size.height * 0.095, weight: .light, design: .rounded))
+                                    VStack(spacing: 0) {
+                                        Text(now.date, format: .dateTime.weekday(.wide).month().day()).font(.system(size: 17, weight: .medium))
+                                        Text(now.date, format: .dateTime.hour().minute()).font(.system(size: g.size.height * 0.1, weight: .semibold, design: .rounded))
                                     }
-                                    .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
                                 }
-                                .opacity(0.9)
-                                .offset(y: -g.size.height * 0.35)
+                                .foregroundStyle(LinearGradient(colors: [.white.opacity(0.95), m.tone.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+                                .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+                                .offset(y: -g.size.height * 0.34)
                                 .modifier(Arrive(delay: 0.35))
-                            }
-                            if !lyrics && backdrop == "poster" {
-                                VStack(spacing: 5) {
-                                    Text(m.title).font(.system(size: 21, weight: .semibold)).lineLimit(1)
-                                    Text(m.artist).font(.system(size: 14, weight: .medium)).opacity(0.55).lineLimit(1)
-                                }
-                                .frame(maxWidth: cover * 1.4)
-                                .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
-                                .offset(y: g.size.height * 0.37)
-                                .id(m.title)
-                                .transition(.opacity.combined(with: .offset(y: 8)))
-                                .animation(.easeInOut(duration: 0.8), value: m.title)
                             }
                         }.frame(width: g.size.width, height: g.size.height)
                     }
@@ -1800,19 +1807,19 @@ struct LiveWall: View {
                         .opacity(dark)
                 }
             }
-            .overlay { if rainOn && !paused { WallRain().transition(.opacity) } }
-            .animation(Motion.reduced ? nil : .easeInOut(duration: 1.2), value: rainOn && !paused)
+            .overlay { if rainOn && !paused && !live.covered { WallRain().transition(.opacity) } }
+            .animation(.easeInOut(duration: 1.2), value: rainOn && !paused)
             .overlay(alignment: .top) {
-                if lyrics {
+                if lyrics && !live.covered {
                     LyricsView()
-                        .padding(.top, g.size.height * 0.08 + Lyrics.side(g.size.height) + 80)
+                        .padding(.top, g.size.height * 0.08 + Lyrics.side(g.size.height) + 158)
                         .frame(maxHeight: g.size.height - 40, alignment: .top)
                         .clipped()
                         .foregroundColor(.white)
                 }
             }
             .clipped()
-            .animation(fade && !Motion.reduced ? .easeInOut(duration: fadeTime) : nil, value: m.wallShown)
+            .animation(fade ? .easeInOut(duration: fadeTime) : nil, value: m.wallShown)
         }.ignoresSafeArea()
     }
 }
@@ -1983,12 +1990,13 @@ final class Widgets {
 
 struct ProgressRow: View {
     @ObservedObject var m: Model
+    var onDesktop = false
     @State var at: Double = 0
     @State var length: Double = 1
     @State var dragging = false
     let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     func read() {
-        guard !dragging, let p = m.player,
+        guard !dragging, !(onDesktop && Live.shared.covered), let p = m.player,
               let text = m.run("tell application \"\(p)\" to return (player position as text) & linefeed & ((duration of current track) as text)")?.stringValue else { return }
         let parts = text.replacingOccurrences(of: ",", with: ".").components(separatedBy: "\n")
         if parts.count == 2, let now = Double(parts[0]), let total = Double(parts[1]), total > 0 {
@@ -2080,25 +2088,43 @@ enum MediaKeys {
     }
 }
 
-struct SideRow: View {
-    var title: String
-    var icon: String
-    var on: Bool
-    var action: () -> Void
-    @State var hover = false
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(Theme.body(13))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: Theme.rSmall, style: .continuous)
-                    .fill(Color.white.opacity(on ? 0.12 : (hover ? 0.06 : 0))))
-                .contentShape(Rectangle())
+enum Sensors {
+    static func audio<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<T>.size)
+        return withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) == noErr }
+    }
+    static func device(_ selector: AudioObjectPropertySelector) -> AudioObjectID {
+        var id = AudioObjectID(0)
+        _ = audio(AudioObjectID(kAudioObjectSystemObject), selector, &id)
+        return id
+    }
+    static func name(_ id: AudioObjectID) -> String {
+        var text: Unmanaged<CFString>?
+        _ = audio(id, kAudioObjectPropertyName, &text)
+        return (text?.takeRetainedValue() as String?) ?? "Speaker"
+    }
+    static func micInUse() -> Bool {
+        let input = device(kAudioHardwarePropertyDefaultInputDevice)
+        // a headset used for both would look busy just playing music, so skip that case
+        if input == device(kAudioHardwarePropertyDefaultOutputDevice) { return false }
+        var running = UInt32(0)
+        return audio(input, kAudioDevicePropertyDeviceIsRunningSomewhere, &running) && running != 0
+    }
+    static func cameraInUse() -> Bool {
+        var list = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices), mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal), mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+        let system = CMIOObjectID(kCMIOObjectSystemObject)
+        var size = UInt32(0)
+        CMIOObjectGetPropertyDataSize(system, &list, 0, nil, &size)
+        var ids = [CMIOObjectID](repeating: 0, count: Int(size) / MemoryLayout<CMIOObjectID>.size)
+        var used = UInt32(0)
+        CMIOObjectGetPropertyData(system, &list, 0, nil, size, &used, &ids)
+        var busy = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere), mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal), mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+        return ids.contains { id in
+            var on = UInt32(0)
+            CMIOObjectGetPropertyData(id, &busy, 0, nil, 4, &used, &on)
+            return on != 0
         }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .animation(Motion.snap, value: hover)
     }
 }
 
@@ -2124,10 +2150,85 @@ final class SettingsWindow {
     }
 }
 
+struct Thumb: View {
+    var path: String
+    @State var image: NSImage?
+    var body: some View {
+        Image(nsImage: image ?? NSWorkspace.shared.icon(forFile: path)).resizable().scaledToFit()
+            .frame(width: 40, height: 36).cornerRadius(5)
+            .onAppear {
+                let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: path), size: CGSize(width: 80, height: 72), scale: 2, representationTypes: .thumbnail)
+                QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { result, _ in
+                    if let result = result { DispatchQueue.main.async { image = result.nsImage } }
+                }
+            }
+    }
+}
+
+struct Shelf: View {
+    @ObservedObject var m: Model
+    func airdrop(_ paths: [String]) {
+        NSSharingService(named: .sendViaAirDrop)?.perform(withItems: paths.map { URL(fileURLWithPath: $0) })
+    }
+    func copy(_ paths: [String]) {
+        NSPasteboard.general.clearContents()
+        _ = NSPasteboard.general.writeObjects(paths.map { URL(fileURLWithPath: $0) as NSURL })
+    }
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 10) {
+                Text(m.files.isEmpty ? "Shelf" : "Shelf, \(m.files.count)").opacity(0.6)
+                Spacer()
+                if !m.files.isEmpty {
+                    Button("AirDrop all") { airdrop(m.files) }
+                    Button("Copy all") { copy(m.files) }
+                    Button("Clear") { m.files.removeAll() }
+                }
+            }.font(.system(size: 11)).buttonStyle(.plain)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    if m.files.isEmpty {
+                        Label("Drop files, links or text", systemImage: "tray.and.arrow.down").opacity(0.6).frame(width: 396)
+                    }
+                    ForEach(m.files, id: \.self) { path in
+                        VStack(spacing: 2) {
+                            Thumb(path: path)
+                            Text(URL(fileURLWithPath: path).lastPathComponent).font(.system(size: 10)).lineLimit(1).truncationMode(.middle)
+                        }
+                        .frame(width: 72)
+                        .contentShape(Rectangle())
+                        .help(path)
+                        .onDrag { NSItemProvider(contentsOf: URL(fileURLWithPath: path)) ?? NSItemProvider() }
+                        .onTapGesture(count: 2) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                        .contextMenu {
+                            Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                            Button("Copy") { copy([path]) }
+                            Button("AirDrop") { airdrop([path]) }
+                            Divider()
+                            Button("Remove from shelf") { m.files.removeAll { $0 == path } }
+                        }
+                    }
+                }
+            }.frame(height: 56)
+        }
+        .padding(8)
+        .frame(height: 90)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(m.dropping ? 0.1 : 0.04)))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(m.dropping ? 0.5 : 0.1), style: StrokeStyle(lineWidth: 1, dash: m.dropping ? [5] : [])))
+    }
+}
+
 struct PerchView: View {
     @State var mouse: CGPoint?
     @ObservedObject var m: Model
     var windowed = false
+    @AppStorage("privacyDots") var privacyDots = true
+    @AppStorage("devicePopup") var devicePopup = true
+    @AppStorage("arrivals") var arrivals = false
+    @AppStorage("shelf") var shelfOn = true
+    @AppStorage("lyricWords") var lyricWords = true
+    @AppStorage("playerCard") var playerCard = true
     @AppStorage("pinned") var pinned = false
     @AppStorage("backdrop") var backdrop = "poster"
     @AppStorage("wallClock") var wallClock = true
@@ -2151,7 +2252,7 @@ struct PerchView: View {
         Binding(get: { immersive ? "immersive" : base },
                 set: { if $0 == "immersive" { immersive = true } else { immersive = false; base = $0 } })
     }
-    var anim: Animation? { animate ? Motion.soft(speed) : nil }
+    var anim: Animation? { animate && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .spring(response: 0.48 / speed, dampingFraction: 0.76) : nil }
     var shape: RoundedRectangle { RoundedRectangle(cornerRadius: m.open ? 28 : 18, style: .continuous) }
 
     var background: some View {
@@ -2189,12 +2290,7 @@ struct PerchView: View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
                 if let art = m.art {
-                    Image(nsImage: art).resizable().frame(width: 58, height: 58)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.hairline))
-                        .shadow(color: .black.opacity(0.45), radius: 10, y: 5)
-                        .id(m.artKey)
-                        .transition(.asymmetric(insertion: .scale(scale: 0.9).combined(with: .opacity), removal: .opacity))
+                    Image(nsImage: art).resizable().frame(width: 58, height: 58).cornerRadius(12).shadow(radius: 8)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(m.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
@@ -2310,6 +2406,10 @@ struct PerchView: View {
                 Toggle("Battery alerts in the island", isOn: $alerts)
                 Toggle("Trackpad tap on open", isOn: $haptics)
                 Toggle("Keep the mini island on screen", isOn: $pinned)
+                Toggle("File shelf", isOn: $shelfOn)
+                Toggle("Mic and camera dots", isOn: $privacyDots)
+                Toggle("Audio device popup", isOn: $devicePopup)
+                Toggle("Add AirDrops and downloads to the shelf", isOn: $arrivals)
                 Toggle("Auto-hide", isOn: $autoHide)
                 Toggle("Stay visible while music plays", isOn: $peek)
                 Toggle("Expand on hover", isOn: $autoExpand)
@@ -2339,6 +2439,7 @@ struct PerchView: View {
                 Toggle("Follow the song", isOn: $autoSync)
                 Toggle("Highlight current line", isOn: $lineGlow)
                 Toggle("Animate lines", isOn: $lyricAnim)
+                Toggle("Word-by-word glow", isOn: $lyricWords)
                 Slider(value: $lyricSize, in: 16...36) { Text("Text size") }
                 Slider(value: $lyricAlpha, in: 0.2...1) { Text("Visibility") }
                 Slider(value: $artScale, in: 0.7...1.2) { Text("Cover size") }
@@ -2406,6 +2507,7 @@ struct PerchView: View {
                     Text("Drift").tag("drift")
                 }.pickerStyle(.segmented)
                 Toggle("Desktop clock", isOn: $wallClock)
+                Toggle("Player card under the cover", isOn: $playerCard)
                 Picker("Static style", selection: $style) {
                     Text("Cinematic").tag("blur")
                     Text("Gradient").tag("gradient")
@@ -2430,7 +2532,13 @@ struct PerchView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(sections, id: \.0) { item in
-                    SideRow(title: item.1, icon: item.2, on: m.tab == item.0) { m.tab = item.0 }
+                    Button { m.tab = item.0 } label: {
+                        Label(item.1, systemImage: item.2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(m.tab == item.0 ? 0.12 : 0)))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
                 Spacer()
                 Button("Quit Perch") { NSApp.terminate(nil) }
@@ -2440,12 +2548,11 @@ struct PerchView: View {
             .background(Color.black.opacity(0.25))
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(sections.first { $0.0 == m.tab }?.1 ?? "Settings").font(Theme.title(22))
+                    Text(sections.first { $0.0 == m.tab }?.1 ?? "Settings").font(.system(size: 22, weight: .bold))
                     options
-                        .padding(Theme.l)
+                        .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: Theme.rCard, style: .continuous).fill(Theme.panel)
-                            .overlay(RoundedRectangle(cornerRadius: Theme.rCard, style: .continuous).strokeBorder(Theme.hairline)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
                     Text(m.status).font(.system(size: 11)).foregroundColor(.secondary)
                 }.padding(24)
                 .id(m.tab).transition(.opacity.combined(with: .offset(y: 8)))
@@ -2453,7 +2560,7 @@ struct PerchView: View {
             }
         }
         .frame(width: 640, height: 540)
-        .background(Theme.charcoal)
+        .background(Color(white: 0.08))
         .environment(\.colorScheme, .dark)
     }
 
@@ -2469,16 +2576,17 @@ struct PerchView: View {
             let text = m.alert ?? line ?? (m.player == nil ? "Nothing playing" : m.title)
             HStack(spacing: 8) {
                 if m.alert != nil {
-                    Image(systemName: m.alert == "Charging" ? "bolt.fill" : "battery.25").foregroundColor(m.alert == "Charging" ? .green : .orange)
+                    Image(systemName: m.alert == "Charging" ? "bolt.fill" : (m.alert == "Low battery" ? "battery.25" : "headphones")).foregroundColor(m.alert == "Low battery" ? .orange : .green)
                 } else if let art = m.art {
-                    Image(nsImage: art).resizable().frame(width: 20, height: 20).cornerRadius(6)
-                        .id(m.artKey)
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                    Image(nsImage: art).resizable().frame(width: 20, height: 20).cornerRadius(6).id(m.artKey).transition(.opacity)
                 } else {
                     Image(systemName: "music.note").foregroundColor(accent)
                 }
-                Text(text).lineLimit(1).id(text).transition(.opacity)
+                Text(text).lineLimit(1)
                 Spacer(minLength: 4)
+                if m.mic { Circle().fill(Color.orange).frame(width: 7, height: 7) }
+                if m.camera { Circle().fill(Color.green).frame(width: 7, height: 7) }
+                if m.watch != nil { Text(m.elapsed).monospacedDigit().foregroundColor(.orange) }
                 if m.alert != nil {
                     Text(m.battery).monospacedDigit()
                 } else if m.end != nil {
@@ -2488,8 +2596,6 @@ struct PerchView: View {
                 }
             }
             .font(.system(size: 12, weight: .medium)).frame(height: 30)
-            .animation(anim, value: text)
-            .animation(anim, value: m.artKey)
         }
     }
 
@@ -2502,6 +2608,14 @@ struct PerchView: View {
                     Text(m.battery)
                 }.font(.system(size: 12, weight: .medium)).padding(.top, 12)
                 player.modifier(Arrive(delay: 0.08))
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    HStack(spacing: 10) {
+                        Button(m.watch == nil ? "Stopwatch" : "Stop \(m.elapsed)") { m.watch = m.watch == nil ? Date() : nil }
+                        Button { m.toggleAwake() } label: { Label(m.awake ? "Awake" : "Keep awake", systemImage: m.awake ? "cup.and.saucer.fill" : "cup.and.saucer") }
+                        Spacer()
+                    }.font(.system(size: 12)).frame(height: 24)
+                }
+                if m.showsShelf { Shelf(m: m) }
                 if let line = lyricNow { Text(line).font(.system(size: 13, weight: .medium)).lineLimit(1).opacity(0.75) }
                 Spacer(minLength: 0)
             } else {
@@ -2509,8 +2623,13 @@ struct PerchView: View {
             }
         }
         .padding(.horizontal, m.open ? 20 : 12)
-        .frame(width: m.open ? 440 : 250, height: m.open ? (m.settings ? 520 : 228) : 30, alignment: .top)
+        .frame(width: m.open ? 440 : 250, height: m.open ? (m.settings ? 520 : m.openHeight) : 30, alignment: .top)
         .background(Effects(art: nil, pointer: mouse).allowsHitTesting(false))
+        .onDrop(of: [UTType.fileURL, UTType.url, UTType.plainText], isTargeted: nil) { items in
+            guard shelfOn else { return false }
+            m.keep(items)
+            return true
+        }
         .onContinuousHover { phase in
             if case .active(let p) = phase { mouse = p } else { mouse = nil }
         }
@@ -2578,6 +2697,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var screen = NSScreen.screens[0]
     var left: Date?
     var hovered: Date?
+    var dragSeen = NSPasteboard(name: .drag).changeCount
     var peekUntil = Date.distantPast
 
     var top: CGFloat { screen.frame.maxY - screen.safeAreaInsets.top - 6 }
@@ -2593,10 +2713,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.object(forKey: key) as? Bool ?? fallback
     }
     func update() {
-        if NSEvent.pressedMouseButtons != 0 { return }
         let mouse = NSEvent.mouseLocation
+        let board = NSPasteboard(name: .drag)
+        if NSEvent.pressedMouseButtons != 0 {
+            let near = rect(width: 440, height: 30).insetBy(dx: 0, dy: -40).contains(mouse)
+            if near && board.changeCount != dragSeen && flag("shelf", true) && (board.types?.contains(where: { [.fileURL, .URL, .string].contains($0) }) ?? false) && !model.dropping {
+                model.dropping = true
+                model.shown = true
+                model.open = true
+                panel.ignoresMouseEvents = false
+            }
+            return
+        }
+        dragSeen = board.changeCount
+        if model.dropping { model.dropping = false; left = Date().addingTimeInterval(1.5) }
         if !model.shown, let s = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) { screen = s }
-        var area = rect(width: model.open ? 440 : 250, height: model.open ? (model.settings ? 520 : 228) : 30)
+        var area = rect(width: model.open ? 440 : 250, height: model.open ? (model.settings ? 520 : model.openHeight) : 30)
         area.size.height = screen.frame.maxY - area.minY + 1
         let zone = NSRect(x: area.minX, y: top, width: area.width, height: screen.frame.maxY - top + 1)
         let inside = model.shown ? area.insetBy(dx: -10, dy: -10).contains(mouse) : zone.contains(mouse)
@@ -2639,6 +2771,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for name in ["com.spotify.client.PlaybackStateChanged", "com.apple.Music.playerInfo"] {
             DistributedNotificationCenter.default().addObserver(forName: Notification.Name(name), object: nil, queue: .main) { _ in
                 self.model.refresh()
+                for wait in [0.6, 1.5] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { self.model.refresh() }
+                }
             }
         }
         Hotkeys.action = { n in
