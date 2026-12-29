@@ -1,5 +1,5 @@
 #!/bin/bash
-# Perch 1.0: notch companion for macOS 13+
+# Perch 1.0.1: notch companion for macOS 13+
 set -e
 APP="$HOME/Applications/Perch.app"
 TMP="$(mktemp -d)"
@@ -291,15 +291,23 @@ struct Frost: NSViewRepresentable {
         v.state = .active
         return v
     }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {
-        let r = radius, side = r * 2 + 1
+    static var masks: [CGFloat: NSImage] = [:]
+    static func mask(_ r: CGFloat) -> NSImage {
+        if let hit = masks[r] { return hit }
+        let side = r * 2 + 1
         let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
             NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
             return true
         }
         mask.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
         mask.resizingMode = .stretch
-        v.maskImage = mask
+        masks[r] = mask
+        return mask
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {
+        // A fresh mask on every update made the window server re-render the backdrop on every body pass.
+        let mask = Frost.mask(radius)
+        if v.maskImage !== mask { v.maskImage = mask }
     }
 }
 
@@ -1651,6 +1659,8 @@ struct LyricsView: View {
 
 enum Art {
     static var cache: [String: (NSImage, NSImage)] = [:]
+    static var order: [String] = []
+    static let ciContext = CIContext()
     // blur once per song and reuse it, so moving it costs almost nothing
     static func blurred(_ art: NSImage, _ key: String, _ pixels: CGFloat, _ radius: Double) -> NSImage {
         let id = "\(ObjectIdentifier(art))|\(pixels)|\(radius)"
@@ -1659,10 +1669,14 @@ enum Art {
         let scale = pixels / CGFloat(cg.width)
         let small = CIImage(cgImage: cg).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let soft = small.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: ["inputRadius": radius]).cropped(to: small.extent)
-        guard let out = CIContext().createCGImage(soft, from: small.extent) else { return art }
+        guard let out = ciContext.createCGImage(soft, from: small.extent) else { return art }
         let image = NSImage(cgImage: out, size: small.extent.size)
-        if cache.count > 8 { cache.removeAll() }
+        while cache.count >= 8, let oldest = order.first {
+            order.removeFirst()
+            cache.removeValue(forKey: oldest)
+        }
         cache[id] = (art, image)
+        order.append(id)
         return image
     }
 }
@@ -1703,7 +1717,6 @@ struct Poster: View {
                 RadialGradient(colors: [colors[i].opacity(0.5), .clear], center: .center, startRadius: 0, endRadius: side * 0.35)
                     .frame(width: side * 0.7, height: side * 0.7)
                     .offset(x: cos(phase) * side * 0.3, y: sin(phase) * side * 0.18)
-                    .blendMode(.plusLighter)
             }
             Color.black.opacity(shade)
             RadialGradient(colors: [.clear, .black.opacity(0.5)], center: .center, startRadius: side * 0.2, endRadius: side * 0.66)
@@ -1778,12 +1791,13 @@ struct LiveWall: View {
                                 .frame(width: cover, height: cover)
                                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Glass.rim))
-                                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(red: 0.75, green: 0.85, blue: 1).opacity(0.4 * flash(t))).blendMode(.plusLighter))
+                                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(red: 0.75, green: 0.85, blue: 1).opacity(0.34 * flash(t))))
                                 .shadow(color: .black.opacity(0.45), radius: 10, y: 8)
                                 .shadow(color: .black.opacity(0.55), radius: 55, y: 34)
                                 .overlay(alignment: .top) { if artWater && !paused && !live.covered { ArtRain(art: art, side: cover, screen: g.size, lift: lift) } }
                                 .modifier(Arrive(delay: 0.2))
                                 .offset(y: (lyrics ? 0 : sin(t / 3) * 6) - lift)
+                                .id(m.wallShown).transition(.opacity)
                             if clock && !lyrics && backdrop == "poster" {
                                 TimelineView(.everyMinute) { now in
                                     VStack(spacing: 0) {
@@ -1798,7 +1812,6 @@ struct LiveWall: View {
                             }
                         }.frame(width: g.size.width, height: g.size.height)
                     }
-                    .id(m.wallShown).transition(.opacity)
                 }
             }
             .overlay {
