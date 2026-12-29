@@ -18,6 +18,14 @@ Perch is a Dynamic Island–style notch companion for macOS 13+ that turns your 
 
 It is a single self-contained shell script. It writes the Swift source, compiles it with `swiftc -O` on your Mac, installs `~/Applications/Perch.app`, signs it locally and opens it. No Xcode project, no dependencies to install, no account, nothing to trust but the code in front of you.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshot-1.jpg" alt="Perch on the desktop, background only" width="49%">
+  <img src="docs/screenshot-2.jpg" alt="Perch with lyrics and the island" width="49%">
+</p>
+
+
 ## Install
 
 **Requirements:** macOS 13 or newer, and the Command Line Tools. If you don't have them:
