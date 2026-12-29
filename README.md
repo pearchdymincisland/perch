@@ -21,15 +21,14 @@ It is a single self-contained shell script. It writes the Swift source, compiles
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshot-1.jpg" alt="Perch screenshot 1" width="49%">
-  <img src="docs/screenshot-2.jpg" alt="Perch screenshot 2" width="49%">
+  <img src="docs/desktop.jpg" alt="The Perch desktop layout: clock, album cover and player" width="80%">
 </p>
 <p align="center">
-  <img src="docs/screenshot-3.jpg" alt="Perch screenshot 3" width="49%">
-  <img src="docs/screenshot-4.jpg" alt="Perch screenshot 4" width="49%">
+  <img src="docs/island.jpg" alt="The open Perch island with playback controls" width="40%">
+  <img src="docs/settings.jpg" alt="The Perch settings window" width="40%">
 </p>
 
-**Watch the 45-second demo:** [Perch in action](docs/perch-demo.mp4)
+**Watch the demo:** [Perch in action](docs/tour.mp4) · Figures use made-up songs and artwork.
 
 ## Install
 
