@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Perch: your Mac desktop, playing along</title>
+<meta name="claude:search" content="A landing page for Perch, a Mac music companion with a notch-style island, album-art desktop, synced lyrics, rain and a file shelf. Visitors switch demo songs and watch the whole page change. Dark, atmospheric, interactive.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--a:#ff6a4d;--b:#4b3fd6;--ink:#f4f2f7;--mut:#f4f2f79c;--night:#07070d;--glass:#ffffff12;--edge:#ffffff26;--ease:cubic-bezier(.2,.9,.25,1.08);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;margin:0}
+html{scroll-padding-top:env(safe-area-inset-top,0px);scroll-behavior:smooth}
+body{background:var(--night);color:var(--ink);font:17px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-x:hidden}
+h1,h2{font-family:"Bricolage Grotesque",-apple-system,sans-serif;letter-spacing:-.025em;line-height:1.02}
+h1{font-size:clamp(2.6rem,6vw,4.5rem);font-weight:700;text-wrap:balance}
+h2{font-size:clamp(1.9rem,4vw,3rem);font-weight:500;margin-bottom:14px}
+p{color:var(--mut);max-width:46ch}
+#bg,#rain{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#bg{z-index:-2}#bg img{position:absolute;inset:-15%;width:130%;height:130%;object-fit:cover;filter:blur(55px) saturate(1.2);opacity:0;transition:opacity 1.4s;animation:drift 38s ease-in-out infinite alternate}
+#bg img.on{opacity:.55}
+#bg:after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 50% 30%,transparent 10%,#07070dd9 75%),linear-gradient(transparent 50%,var(--night))}
+@keyframes drift{to{transform:translate3d(4%,-3%,0) rotate(5deg) scale(1.08)}}
+#rain{z-index:-1}
+button{font:inherit;color:inherit;background:var(--glass);border:1px solid var(--edge);border-radius:99px;padding:9px 18px;cursor:pointer;transition:background .25s,transform .25s var(--ease)}
+button:hover{background:#ffffff24}button:active{transform:scale(.95)}
+button:focus-visible,.isle:focus-visible{outline:2px solid #fff;outline-offset:3px}
+button[aria-pressed=true]{background:var(--ink);color:var(--night)}
+button:disabled{opacity:.55;cursor:default;transform:none}
+.glass{background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(26px) saturate(1.5);-webkit-backdrop-filter:blur(26px) saturate(1.5);box-shadow:inset 0 1px #ffffff1f,0 24px 60px #0007}
+.isle.away{opacity:0;pointer-events:none}.isle{position:fixed;z-index:5;top:calc(10px + env(safe-area-inset-top,0px));left:50%;translate:-50%;width:min(270px,92vw);height:42px;border-radius:22px;background:#000e;border:1px solid var(--edge);padding:8px 14px;overflow:hidden;cursor:pointer;transition:width .55s var(--ease),height .55s var(--ease),border-radius .4s}
+.isle.open,.isle:hover,.isle:focus-within{width:min(420px,94vw);height:150px;border-radius:30px}
+.row{display:flex;align-items:center;gap:12px}
+.isle img{width:24px;height:24px;border-radius:7px;transition:.55s var(--ease)}
+.isle.open img,.isle:hover img,.isle:focus-within img{width:56px;height:56px;border-radius:13px}
+.isle b{font-size:14px;white-space:nowrap}.isle small{display:none;color:var(--mut);font-weight:400}.isle.open small,.isle:hover small,.isle:focus-within small{display:block}
+.bars{margin-left:auto;display:flex;gap:2px;height:14px;align-items:center}
+.bars i{width:2.5px;background:var(--a);border-radius:2px;height:100%;animation:eq .9s ease-in-out infinite alternate}
+.bars i:nth-child(2){animation-delay:.3s}.bars i:nth-child(3){animation-delay:.55s}.bars i:nth-child(4){animation-delay:.15s}
+@keyframes eq{from{transform:scaleY(.25)}}
+.tools{margin-top:18px;display:flex;gap:8px;justify-content:center}.tools button{font-size:13px;padding:6px 12px}
+.try,section,footer{max-width:1080px;margin:0 auto;padding-inline:24px}
+header{min-height:100vh;display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:center;padding-block:96px 48px}
+header p{margin:22px 0 28px;font-size:1.12rem}
+.stage{text-align:center}
+.cover{width:min(300px,70vw);aspect-ratio:1;border-radius:24px;box-shadow:0 40px 80px #000a,0 0 90px -20px var(--a);display:block;margin:0 auto;transition:transform .7s var(--ease),box-shadow 1.2s}
+.player{width:min(340px,100%);margin:16px auto 0;border-radius:26px;padding:16px}
+.player p{margin:0 auto;font-size:14px}
+.track{height:5px;border-radius:5px;background:#ffffff30;margin:12px 6px;overflow:hidden}.track i{display:block;height:100%;width:100%;background:var(--ink);transform-origin:left}
+#lyric{font:700 1.3rem/1.3 -apple-system,sans-serif;min-height:3.4em;margin-top:18px}
+#lyric span{opacity:.28;transition:opacity .35s}#lyric span.on{opacity:1}
+.songs{display:flex;gap:8px;flex-wrap:wrap}
+section{padding-block:110px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center}
+.shelf{border-radius:28px;padding:20px;min-height:170px}
+.files{display:flex;gap:14px;flex-wrap:wrap;margin-top:14px}
+.file{width:86px;height:100px;border-radius:14px;background:linear-gradient(160deg,var(--a),var(--b));display:flex;align-items:end;justify-content:center;padding:8px;font-size:12px;animation:in .5s var(--ease)}
+@keyframes in{from{opacity:0;transform:translateY(-24px) scale(.8)}}
+.weather{display:flex;gap:8px;margin-top:24px;flex-wrap:wrap}
+dl{display:grid;grid-template-columns:repeat(2,1fr);gap:0 48px;margin-top:28px}
+dl div{border-top:1px solid var(--edge);padding:18px 0}dt{font-weight:600}dd{color:var(--mut)}
+footer{padding-block:80px 60px;text-align:center}footer p{margin:14px auto 24px}footer small{display:block;margin-top:40px;color:var(--mut)}
+@media(max-width:800px){.split,dl{grid-template-columns:1fr}header{text-align:center}header p{margin-inline:auto}.songs{justify-content:center}section{padding-block:72px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:4;display:flex;align-items:center;gap:20px;padding:12px max(24px,calc(50% - 516px));background:#000a;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);font-size:13px}
+nav b{margin-right:auto;font-size:19px}nav a{color:var(--mut);text-decoration:none}nav a:hover{color:var(--ink)}
+.hero{text-align:center;padding:96px 24px 40px;background:#000}.hero h1{font-size:clamp(3rem,9vw,7.6rem);max-width:12ch;margin:auto}.hero p{margin:24px auto 0;font-size:1.25rem}
+.film{background:#000;padding:20px 16px 110px}.film video,.wide img{display:block;width:min(1180px,100%);margin:auto;border-radius:28px}
+.film video{transform:scale(var(--s,.82));transition:transform .1s linear}
+.pin{height:320vh;background:#000}.pin>div{position:sticky;top:0;height:100vh;overflow:hidden;display:grid;place-items:center}
+.pin img{position:absolute;top:0;width:100%;height:80%;object-fit:cover;transform:scale(var(--z,.7));border-radius:var(--r,40px)}
+.pin h2{position:absolute;bottom:4vh;left:24px;right:24px;margin:auto;max-width:16ch;text-align:center;font-size:clamp(2.2rem,5.5vw,4.6rem);text-shadow:0 4px 40px #000,0 0 12px #000;opacity:0;transform:translateY(30px);transition:.7s var(--ease)}
+.pin h2.on{opacity:1;transform:none}
+.high{padding:120px 0;background:#000}.high>h2{padding-inline:max(24px,calc(50% - 516px));font-size:clamp(2.2rem,5vw,3.8rem);margin-bottom:36px}
+.cards{display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;padding-inline:max(24px,calc(50% - 516px));scrollbar-width:none}
+.cards figure{flex:0 0 min(1032px,88vw);scroll-snap-align:center;margin:0;background:#161618;border-radius:30px;padding:32px;display:flex;flex-direction:column;gap:24px;justify-content:space-between}
+.cards figcaption{font-size:1.45rem;font-weight:600;color:var(--mut);max-width:30ch}.cards figcaption b{color:var(--ink)}
+.cards img{width:100%;height:min(520px,56vw);object-fit:contain}
+.ctl{display:flex;justify-content:center;gap:12px;margin-top:28px}.dots{display:flex;gap:10px;align-items:center;background:#222226;border-radius:99px;padding:0 20px}
+.dots button{width:9px;height:9px;padding:0;border:0;background:#ffffff66;transition:width .4s var(--ease)}.dots button[aria-current=true]{width:42px;background:#fff}
+.try{min-height:100vh;display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:center}
+@media(max-width:800px){.try{grid-template-columns:1fr;text-align:center}.cards figure{padding:20px}.cards figcaption{font-size:1.1rem}nav a{display:none}}
+@media(prefers-reduced-motion:reduce){.film video,.pin img{transform:none}.pin h2{opacity:1}}
+</style>
+</head>
+<body>
+<div id="bg" aria-hidden="true"><img alt=""><img alt=""></div>
+<canvas id="rain" aria-hidden="true"></canvas>
+
+<div class="isle" tabindex="0" aria-label="Demo island. Focus or hover to open.">
+  <div class="row"><img class="art" alt=""><b><span class="title"></span><small class="artist"></small></b><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
+  <div class="tools"><button data-next>Next song</button><button id="timer">5 minute timer</button><button id="awake" aria-pressed="false">Keep awake</button></div>
+</div>
+
+<nav><b>Perch</b><a href="#highlights">Highlights</a><a href="#try">Try it</a><a href="#get">Get Perch</a></nav>
+<div class="hero"><h1>Your desktop, playing along.</h1><p>Perch turns the song you’re playing into the room around you, on your Mac.</p></div>
+<div class="film"><video src="tour.mp4" muted loop playsinline autoplay controls poster="settings.jpg" aria-label="Animation of the Perch layout with made-up songs"></video><p style="margin:18px auto 0;text-align:center;font-size:13px">Visuals recreated with made-up songs and artwork.</p></div>
+<div class="pin"><div><img src="desktop.jpg" alt="Perch on a Mac desktop: large clock, album cover with water droplets and a glass player over a blurred backdrop"><h2 class="on">The cover becomes the room.</h2><h2>Rain lands on the artwork.</h2><h2>The controls sit right under it.</h2></div></div>
+<section class="high" id="highlights" style="max-width:none;padding-inline:0"><h2>The highlights.</h2>
+<div class="cards">
+<figure><figcaption><b>An island that opens.</b> Skip, scrub, set a timer or keep your Mac awake from the top of the screen.</figcaption><img src="island.jpg" alt="The open Perch island with playback controls, timers, stopwatch and keep awake"></figure>
+<figure><img src="settings.jpg" alt="The Perch settings window showing lyrics options"><figcaption><b>Yours to tune.</b> Lyrics, weather, cover and island each have their own switches.</figcaption></figure>
+<figure><figcaption><b>A desktop worth looking at.</b> A clock, your cover and your player, tinted by the music.</figcaption><img src="desktop.jpg" alt="The Perch desktop with clock and player"></figure>
+</div><div class="ctl"><div class="dots"></div><button id="auto">Pause</button></div></section>
+<div class="try" id="try">
+  <div>
+    <h2>Try it here.</h2>
+    <p style="margin-bottom:24px">Pick a made-up song and watch the colors, cover and words change.</p>
+    <div class="songs" role="group" aria-label="Demo songs"></div>
+  </div>
+  <div class="stage">
+    <img class="cover art" alt="Abstract demo album cover">
+    <div class="player glass"><b class="title"></b><p class="artist"></p><div class="track"><i id="prog"></i></div><button data-next>Next song</button></div>
+    <div id="lyric" aria-hidden="true"></div>
+  </div>
+</div>
+
+<section class="split">
+  <div><h2>A shelf for things in transit</h2><p>Drag files, links or text to the top of your screen and they wait there. Pull them out when you find where they go.</p><div class="weather"><button id="drop">Drop a file on the shelf</button><button id="clear">Clear</button></div></div>
+  <div class="shelf glass"><b>Shelf</b><div class="files" aria-live="polite"><p id="empty">Nothing here yet.</p></div></div>
+</section>
+
+<section>
+  <h2>Set the weather</h2>
+  <p>Rain over your wallpaper, snow that drifts, or a clear night. It pauses when you’d rather it did.</p>
+  <div class="weather" role="group" aria-label="Weather"><button data-w="rain" aria-pressed="true">Rain</button><button data-w="snow" aria-pressed="false">Snow</button><button data-w="clear" aria-pressed="false">Clear</button></div>
+</section>
+
+<section>
+  <h2>Small things, always within reach</h2>
+  <dl>
+    <div><dt>Lyrics that follow</dt><dd>Timed lines when they’re available, with words lighting as they go.</dd></div>
+    <div><dt>A player on the desktop</dt><dd>Skip, pause and scrub without opening your music app.</dd></div>
+    <div><dt>Timers and stopwatch</dt><dd>They count down right where you’re already looking.</dd></div>
+    <div><dt>Privacy dots and alerts</dt><dd>See when the mic or camera is on, or the battery runs low.</dd></div>
+  </dl>
+</section>
+
+<footer id="get">
+  <h2>Perch is in beta.</h2>
+  <p>A Mac app for Spotify and Apple Music. The price isn’t set yet, but it’s meant to be cheap.</p>
+  <button disabled>Download opens at version 1</button>
+  <small>Perch is an independent project, not affiliated with Apple or Spotify. Songs, artists and artwork on this page are made up.</small>
+</footer>
+
+<script>
+const songs=[
+ {t:"Night Bus",a:"Paper Harbor",c:["#ff6a4d","#4b3fd6","#14102e"],l:"the last bus hums beneath the orange light"},
+ {t:"Glasshouse",a:"June Ferry",c:["#3fe0b0","#1661c9","#062a2e"],l:"we kept the windows open for the rain"},
+ {t:"Velvet Static",a:"Moth Radio",c:["#ff4fa8","#7a2cff","#22062f"],l:"your voice comes through a little out of tune"}];
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+// original cover art, painted here
+songs.forEach((s,n)=>{const c=document.createElement("canvas");c.width=c.height=600;const g=c.getContext("2d");g.fillStyle=s.c[2];g.fillRect(0,0,600,600);
+ for(let i=0;i<9;i++){const x=(i*233+n*97)%600,y=(i*151+n*211)%600,r=110+(i*67)%200,f=g.createRadialGradient(x,y,0,x,y,r);f.addColorStop(0,s.c[i%2]+"dd");f.addColorStop(1,s.c[i%2]+"00");g.fillStyle=f;g.fillRect(0,0,600,600)}
+ g.strokeStyle="#fff9";g.lineWidth=2;for(let i=1;i<9;i++){g.beginPath();g.arc(300+n*40-40,330,i*22,Math.PI,Math.PI*(1.55+n*.2));g.stroke()}
+ s.img=c.toDataURL("image/jpeg",.85);
+ const b=document.createElement("button");b.textContent=s.t;b.onclick=()=>play(n);$(".songs").append(b)});
+let now=0,start=0,layer=0;
+function play(n){now=n;start=performance.now();const s=songs[n];
+ $$(".art").forEach(e=>e.src=s.img);$$(".title").forEach(e=>e.textContent=s.t);$$(".artist").forEach(e=>e.textContent=s.a);
+ const bg=$$("#bg img");layer^=1;bg[layer].src=s.img;bg[layer].classList.add("on");bg[layer^1].classList.remove("on");
+ document.documentElement.style.setProperty("--a",s.c[0]);document.documentElement.style.setProperty("--b",s.c[1]);
+ $("#lyric").replaceChildren(...s.l.split(" ").map(w=>{const e=document.createElement("span");e.textContent=w+" ";return e}));
+ $$(".songs button").forEach((b,i)=>b.setAttribute("aria-pressed",i===n))}
+$$("[data-next]").forEach(b=>b.onclick=()=>play((now+1)%songs.length));
+play(0);
+let end=0;$("#timer").onclick=()=>end=end?0:Date.now()+3e5;
+$("#awake").onclick=e=>{const b=e.currentTarget;b.setAttribute("aria-pressed",b.getAttribute("aria-pressed")!=="true")};
+$(".isle").onclick=e=>{if(!e.target.closest("button"))e.currentTarget.classList.toggle("open")};
+const names=["photo.jpg","notes.txt","link","mix.wav","sketch.png"];let k=0;
+$("#drop").onclick=()=>{if($$(".file").length>=8)return;$("#empty").hidden=true;const d=document.createElement("div");d.className="file";d.textContent=names[k++%5];$(".files").append(d)};
+$("#clear").onclick=()=>{$$(".file").forEach(e=>e.remove());$("#empty").hidden=false};
+// weather
+const cv=$("#rain"),x=cv.getContext("2d");let mode="rain",W,H;
+function size(){const r=Math.min(devicePixelRatio,2);W=innerWidth;H=innerHeight;cv.width=W*r;cv.height=H*r;x.setTransform(r,0,0,r,0,0)}
+addEventListener("resize",size);size();
+const drops=Array.from({length:150},()=>({x:Math.random(),y:Math.random(),z:.35+Math.random()*.65}));
+$$("[data-w]").forEach(b=>b.onclick=()=>{mode=b.dataset.w;$$("[data-w]").forEach(o=>o.setAttribute("aria-pressed",o===b));if(still)draw(0)});
+function draw(t){x.clearRect(0,0,W,H);if(mode==="clear")return;
+ for(const d of drops){const rain=mode==="rain",y=(d.y*H+t*(rain?.7:.05)*d.z)%H,px=(d.x*W+(rain?0:Math.sin(t/900+d.y*9)*20))%W;
+  x.globalAlpha=d.z*.4;x.beginPath();
+  if(rain){x.strokeStyle="#cfe0ff";x.moveTo(px,y);x.lineTo(px-2,y+18*d.z);x.stroke()}else{x.fillStyle="#fff";x.arc(px,y,d.z*2.6,0,7);x.fill()}}}
+function tick(t){if(!document.hidden){if(!still)draw(t);
+ const p=((t-start)/9000)%1,w=$$("#lyric span");w.forEach((e,i)=>e.classList.toggle("on",still||i<=p*1.25*w.length));
+ $("#prog").style.transform=`scaleX(${p})`;
+ const left=Math.ceil((end-Date.now())/1000);$("#timer").textContent=left>0?`${left/60|0}:${String(left%60).padStart(2,"0")}`:"5 minute timer"}
+ requestAnimationFrame(tick)}
+requestAnimationFrame(tick);if(still)draw(0);
+// cover leans toward the pointer
+if(!still)addEventListener("pointermove",e=>{$(".cover").style.transform=`perspective(900px) rotateY(${(e.clientX/W-.5)*9}deg) rotateX(${(.5-e.clientY/H)*9}deg)`});
+// scroll: the film grows, the desktop opens up and captions take turns
+const film=$(".film video"),pin=$(".pin"),shot=$(".pin img"),heads=$$(".pin h2"),clamp=v=>Math.min(1,Math.max(0,v));
+function scrolled(){$(".isle").classList.toggle("away",$("#try").getBoundingClientRect().top>innerHeight*.5);const r=film.getBoundingClientRect();if(!still)film.style.setProperty("--s",.82+.18*clamp(1-(r.top-60)/innerHeight));
+ const p=clamp(-pin.getBoundingClientRect().top/(pin.offsetHeight-innerHeight)),g=clamp(p*3);
+ if(!still){shot.style.setProperty("--z",.72+.28*g);shot.style.setProperty("--r",40*(1-g)+"px")}
+ heads.forEach((h,i)=>h.classList.toggle("on",i===Math.min(2,p*3|0)))}
+addEventListener("scroll",scrolled,{passive:true});scrolled();
+if(still)film.pause();
+const rail=$(".cards"),figs=$$(".cards figure");let at=0,playing=!still;
+const show=n=>rail.scrollTo({left:figs[n].offsetLeft-figs[0].offsetLeft,behavior:still?"auto":"smooth"});
+figs.forEach((f,i)=>{const d=document.createElement("button");d.ariaLabel="Highlight "+(i+1);d.onclick=()=>show(i);$(".dots").append(d)});
+function mark(){const mid=rail.scrollLeft+rail.clientWidth/2;at=figs.reduce((best,f,i)=>Math.abs(f.offsetLeft+f.offsetWidth/2-mid)<Math.abs(figs[best].offsetLeft+figs[best].offsetWidth/2-mid)?i:best,0);$$(".dots button").forEach((d,i)=>d.setAttribute("aria-current",i===at))}
+rail.style.position="relative";rail.addEventListener("scroll",mark,{passive:true});mark();
+const auto=$("#auto");auto.textContent=playing?"Pause":"Play";auto.onclick=()=>{playing=!playing;auto.textContent=playing?"Pause":"Play"};
+setInterval(()=>{const r=rail.getBoundingClientRect();if(playing&&r.top<innerHeight&&r.bottom>0)show((at+1)%figs.length)},4500);
+</script>
+</body>
+</html>
