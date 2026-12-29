@@ -29,6 +29,8 @@ It is a single self-contained shell script. It writes the Swift source, compiles
   <img src="docs/screenshot-4.jpg" alt="Perch screenshot 4" width="49%">
 </p>
 
+**Watch the 45-second demo:** [Perch in action](docs/perch-demo.mp4)
+
 ## Install
 
 **Requirements:** macOS 13 or newer, and the Command Line Tools. If you don't have them:
