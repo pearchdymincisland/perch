@@ -116,7 +116,7 @@ Because every release is the whole app: one readable file that compiles the Swif
 
 ## Status
 
-1.0.1. Built and signed locally on macOS; the interface and motion are tuned by hand.
+1.0.2. Built and signed locally on macOS; the interface and motion are tuned by hand.
 
 ## License
 

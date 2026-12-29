@@ -1,5 +1,5 @@
 #!/bin/bash
-# Perch 1.0.1: notch companion for macOS 13+
+# Perch 1.0.2: notch companion for macOS 13+
 set -e
 APP="$HOME/Applications/Perch.app"
 TMP="$(mktemp -d)"
@@ -1578,21 +1578,43 @@ struct LyricControls: View {
     }
 }
 
-struct KaraokeLine: View {
+struct LyricRow: View {
     var text: String
     var start: Double
     var next: Double
+    var active: Bool
+    var karaoke: Bool
     var size: CGFloat
+    var opacity: Double
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20)) { _ in
-            glow(Lyrics.shared.position + 0.2 - start)
+        // The word-glow timeline lives on every row but only runs on the active line. Rows update in
+        // place (no row transition), so no animating copies are left behind after many lines.
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !karaoke)) { _ in
+            let line = karaoke ? LyricsView.glow(text, Lyrics.shared.position + 0.2 - start, next - start, size: size) : Text(text)
+            line
+                .font(.system(size: size, weight: active ? .bold : .medium))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .opacity(opacity)
+                .shadow(color: .black.opacity(0.7), radius: 6, y: 2)
         }
     }
-    func glow(_ elapsed: Double) -> Text {
+}
+
+struct LyricsView: View {
+    @ObservedObject var store = Lyrics.shared
+    @AppStorage("autoSync") var autoSync = true
+    @AppStorage("lineGlow") var highlight = true
+    @AppStorage("lyricAnim") var animate = true
+    @AppStorage("lyricSize") var size = 24.0
+    @AppStorage("lyricAlpha") var alpha = 1.0
+    @AppStorage("lyricWords") var byWord = true
+
+    static func glow(_ text: String, _ elapsed: Double, _ gap: Double, size: CGFloat) -> Text {
         let words = text.split(separator: " ").map(String.init)
         let letters = Double(max(1, words.reduce(0) { $0 + $1.count + 1 }))
         // roughly how long the line takes to sing, never longer than the gap
-        let length = max(0.6, min((next - start) * 0.92, letters * 0.085 + 0.4))
+        let length = max(0.6, min(gap * 0.92, letters * 0.085 + 0.4))
         var done = 0.0
         var result = Text("")
         for (i, word) in words.enumerated() {
@@ -1608,16 +1630,6 @@ struct KaraokeLine: View {
         }
         return result
     }
-}
-
-struct LyricsView: View {
-    @ObservedObject var store = Lyrics.shared
-    @AppStorage("autoSync") var autoSync = true
-    @AppStorage("lineGlow") var highlight = true
-    @AppStorage("lyricAnim") var animate = true
-    @AppStorage("lyricSize") var size = 24.0
-    @AppStorage("lyricAlpha") var alpha = 1.0
-    @AppStorage("lyricWords") var byWord = true
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
@@ -1632,27 +1644,19 @@ struct LyricsView: View {
                 ForEach(first..<max(first, last), id: \.self) { i in
                     if i < store.lines.count {
                         let active = i == current && highlight
-                        Group {
-                            if active && byWord && animate {
-                                KaraokeLine(text: store.lines[i].text, start: store.lines[i].at,
-                                    next: i + 1 < store.lines.count ? store.lines[i + 1].at : store.lines[i].at + 5, size: CGFloat(size))
-                            } else {
-                                Text(store.lines[i].text)
-                            }
-                        }
-                            .font(.system(size: CGFloat(size), weight: active ? .bold : .medium))
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .opacity(active ? 1 : (follow ? (i < current ? 0.25 : 0.45) : 0.7))
-                            .shadow(color: .black.opacity(0.7), radius: 6, y: 2)
-                            .transition(.opacity)
+                        LyricRow(text: store.lines[i].text,
+                                 start: store.lines[i].at,
+                                 next: i + 1 < store.lines.count ? store.lines[i + 1].at : store.lines[i].at + 5,
+                                 active: active,
+                                 karaoke: active && byWord && animate,
+                                 size: CGFloat(size),
+                                 opacity: active ? 1 : (follow ? (i < current ? 0.25 : 0.45) : 0.7))
                     }
                 }
             }
             .frame(maxWidth: 800)
             .padding(.horizontal, 40)
             .opacity(alpha)
-            .animation(animate ? .spring(response: 0.6, dampingFraction: 0.85) : nil, value: current)
         }
     }
 }
