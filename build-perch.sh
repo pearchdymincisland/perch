@@ -1,5 +1,5 @@
 #!/bin/bash
-# Perch 1.0.2: notch companion for macOS 13+
+# Perch 1.0.3: notch companion for macOS 13+
 set -e
 APP="$HOME/Applications/Perch.app"
 TMP="$(mktemp -d)"
@@ -8,12 +8,14 @@ mkdir -p "$APP/Contents/MacOS"
 
 cat > "$TMP/main.swift" <<'SWIFT'
 import SwiftUI
+typealias Keep = SwiftUI.State
 import AppKit
 import MetalKit
 import IOKit.ps
 import QuickLookThumbnailing
 import IOKit.pwr_mgt
 import CoreAudio
+import Combine
 import CoreMediaIO
 import UniformTypeIdentifiers
 import ServiceManagement
@@ -734,6 +736,7 @@ final class RainMetal: NSObject, MTKViewDelegate {
 
 // False when there is no Metal device or the shader/pipeline cannot be built; views then fall back to Canvas.
 let metalRainOK: Bool = RainMetal.make() != nil
+let wallMetal = false
 
 // SwiftUI view that hosts a Metal rain layer. `configure` runs on every update and
 // assigns the frame closure, so it may capture the enclosing view's state.
@@ -824,7 +827,7 @@ struct Effects: View {
     @AppStorage("paused") var paused = false
     var pointer: CGPoint? = nil
     var press = 0
-    @State var sim = Sim()
+    @Keep var sim = Sim()
     @AppStorage("irain") var irain = true
     @AppStorage("cursorFx") var cursorFx = true
     @AppStorage("collide") var collide = true
@@ -1023,9 +1026,9 @@ struct GlassButton: View {
     var action: () -> Void
     @AppStorage("lgButtons") var liquid = true
     @AppStorage("btnFx") var wet = true
-    @State var hover = false
-    @State var mouse: CGPoint?
-    @State var presses = 0
+    @Keep var hover = false
+    @Keep var mouse: CGPoint?
+    @Keep var presses = 0
     var body: some View {
         Button(action: { presses += 1; action() }) {
             ZStack {
@@ -1064,7 +1067,7 @@ final class Live: ObservableObject {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
         let mine = ProcessInfo.processInfo.processIdentifier
         let big = list.compactMap { w -> CGSize? in
-            guard w[kCGWindowLayer as String] as? Int == 0, w[kCGWindowOwnerPID as String] as? Int32 != mine,
+            guard w[kCGWindowLayer as String] as? Int == 0, (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.5, w[kCGWindowOwnerPID as String] as? Int32 != mine,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat], let width = b["Width"], let height = b["Height"] else { return nil }
             return CGSize(width: width, height: height)
         }
@@ -1090,8 +1093,15 @@ final class Live: ObservableObject {
         let coveredNow = Live.desktopHidden()
         if coveredNow != covered { covered = coveredNow }
     }
+    var born = Date()
     func sync(_ m: Model) {
         occlusionChanged()
+        if covered && Date().timeIntervalSince(born) > 1200 {
+            born = Date()
+            frames = []
+            windows.forEach { $0.orderOut(nil); $0.contentView = nil }
+            windows = []
+        }
         let d = UserDefaults.standard
         let live = d.bool(forKey: "wall") && d.string(forKey: "wallMode") == "live"
         let on = live || d.bool(forKey: "wallRain") || d.bool(forKey: "lyrics")
@@ -1140,7 +1150,7 @@ struct WallRain: View {
 
     var body: some View {
         ZStack {
-            if metalRainOK {
+            if wallMetal {
                 MetalRainView { m in
                     m.shine = false
                     m.fps = low ? 10 : 30
@@ -1384,7 +1394,7 @@ struct ArtRain: View {
     var side: CGFloat
     var screen: CGSize
     var lift: CGFloat = 0
-    @State var sim = ArtSim()
+    @Keep var sim = ArtSim()
     @AppStorage("low") var low = false
     @AppStorage("artRefract") var refract = true
 
@@ -1408,7 +1418,7 @@ struct ArtRain: View {
 
     var body: some View {
         Group {
-            if metalRainOK {
+            if wallMetal {
                 MetalRainView { m in
                     m.shine = true
                     m.fps = low ? 10 : 30
@@ -1664,7 +1674,7 @@ struct LyricsView: View {
 enum Art {
     static var cache: [String: (NSImage, NSImage)] = [:]
     static var order: [String] = []
-    static let ciContext = CIContext()
+    static let context = CIContext()
     // blur once per song and reuse it, so moving it costs almost nothing
     static func blurred(_ art: NSImage, _ key: String, _ pixels: CGFloat, _ radius: Double) -> NSImage {
         let id = "\(ObjectIdentifier(art))|\(pixels)|\(radius)"
@@ -1673,7 +1683,7 @@ enum Art {
         let scale = pixels / CGFloat(cg.width)
         let small = CIImage(cgImage: cg).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let soft = small.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: ["inputRadius": radius]).cropped(to: small.extent)
-        guard let out = ciContext.createCGImage(soft, from: small.extent) else { return art }
+        guard let out = context.createCGImage(soft, from: small.extent) else { return art }
         let image = NSImage(cgImage: out, size: small.extent.size)
         while cache.count >= 8, let oldest = order.first {
             order.removeFirst()
@@ -1687,7 +1697,7 @@ enum Art {
 
 struct Arrive: ViewModifier {
     var delay: Double
-    @State var here = false
+    @Keep var here = false
     func body(content: Content) -> some View {
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         content
@@ -1721,6 +1731,7 @@ struct Poster: View {
                 RadialGradient(colors: [colors[i].opacity(0.5), .clear], center: .center, startRadius: 0, endRadius: side * 0.35)
                     .frame(width: side * 0.7, height: side * 0.7)
                     .offset(x: cos(phase) * side * 0.3, y: sin(phase) * side * 0.18)
+                    
             }
             Color.black.opacity(shade)
             RadialGradient(colors: [.clear, .black.opacity(0.5)], center: .center, startRadius: side * 0.2, endRadius: side * 0.66)
@@ -1795,10 +1806,10 @@ struct LiveWall: View {
                                 .frame(width: cover, height: cover)
                                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Glass.rim))
-                                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(red: 0.75, green: 0.85, blue: 1).opacity(0.34 * flash(t))))
+                                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(red: 0.75, green: 0.85, blue: 1).opacity(0.4 * flash(t))))
                                 .shadow(color: .black.opacity(0.45), radius: 10, y: 8)
                                 .shadow(color: .black.opacity(0.55), radius: 55, y: 34)
-                                .overlay(alignment: .top) { if artWater && !paused && !live.covered { ArtRain(art: art, side: cover, screen: g.size, lift: lift) } }
+                                .overlay(alignment: .top) { if artWater && !paused { ArtRain(art: art, side: cover, screen: g.size, lift: lift) } }
                                 .modifier(Arrive(delay: 0.2))
                                 .offset(y: (lyrics ? 0 : sin(t / 3) * 6) - lift)
                                 .id(m.wallShown).transition(.opacity)
@@ -1824,10 +1835,10 @@ struct LiveWall: View {
                         .opacity(dark)
                 }
             }
-            .overlay { if rainOn && !paused && !live.covered { WallRain().transition(.opacity) } }
+            .overlay { if rainOn && !paused { WallRain().transition(.opacity) } }
             .animation(.easeInOut(duration: 1.2), value: rainOn && !paused)
             .overlay(alignment: .top) {
-                if lyrics && !live.covered {
+                if lyrics {
                     LyricsView()
                         .padding(.top, g.size.height * 0.08 + Lyrics.side(g.size.height) + 158)
                         .frame(maxHeight: g.size.height - 40, alignment: .top)
@@ -1849,7 +1860,7 @@ struct GlassSurface: View {
     var colors: [Color]
     var strength: Double
     var art: NSImage?
-    @State var hover = false
+    @Keep var hover = false
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         ZStack {
@@ -1913,10 +1924,10 @@ struct DeskWidget: View {
 
 struct StatsWidget: View {
     @ObservedObject var m: Model
-    @State var cpu: [Double] = []
-    @State var ram: [Double] = []
-    @State var lastBusy: Double = 0
-    @State var lastAll: Double = 0
+    @Keep var cpu: [Double] = []
+    @Keep var ram: [Double] = []
+    @Keep var lastBusy: Double = 0
+    @Keep var lastAll: Double = 0
     let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     func sample() {
@@ -2008,9 +2019,9 @@ final class Widgets {
 struct ProgressRow: View {
     @ObservedObject var m: Model
     var onDesktop = false
-    @State var at: Double = 0
-    @State var length: Double = 1
-    @State var dragging = false
+    @Keep var at: Double = 0
+    @Keep var length: Double = 1
+    @Keep var dragging = false
     let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     func read() {
         guard !dragging, !(onDesktop && Live.shared.covered), let p = m.player,
@@ -2169,7 +2180,7 @@ final class SettingsWindow {
 
 struct Thumb: View {
     var path: String
-    @State var image: NSImage?
+    @Keep var image: NSImage?
     var body: some View {
         Image(nsImage: image ?? NSWorkspace.shared.icon(forFile: path)).resizable().scaledToFit()
             .frame(width: 40, height: 36).cornerRadius(5)
@@ -2237,7 +2248,7 @@ struct Shelf: View {
 }
 
 struct PerchView: View {
-    @State var mouse: CGPoint?
+    @Keep var mouse: CGPoint?
     @ObservedObject var m: Model
     var windowed = false
     @AppStorage("privacyDots") var privacyDots = true
@@ -2838,7 +2849,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
-swiftc -O "$TMP/main.swift" -o "$TMP/Perch"
+swiftc -O -target "$(uname -m)-apple-macos$(sw_vers -productVersion)" "$TMP/main.swift" -o "$TMP/Perch"
 pkill -x Perch || true
 cp "$TMP/Perch" "$APP/Contents/MacOS/Perch"
 codesign --force --sign - "$APP"
