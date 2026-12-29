@@ -21,10 +21,13 @@ It is a single self-contained shell script. It writes the Swift source, compiles
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshot-1.jpg" alt="Perch on the desktop, background only" width="49%">
-  <img src="docs/screenshot-2.jpg" alt="Perch with lyrics and the island" width="49%">
+  <img src="docs/screenshot-1.jpg" alt="Perch screenshot 1" width="49%">
+  <img src="docs/screenshot-2.jpg" alt="Perch screenshot 2" width="49%">
 </p>
-
+<p align="center">
+  <img src="docs/screenshot-3.jpg" alt="Perch screenshot 3" width="49%">
+  <img src="docs/screenshot-4.jpg" alt="Perch screenshot 4" width="49%">
+</p>
 
 ## Install
 
