@@ -8,6 +8,8 @@
   <img alt="SwiftUI + Metal" src="https://img.shields.io/badge/SwiftUI%20%2B%20Metal-ff9d5c?style=flat-square">
 </p>
 
+<p align="center"><a href="https://pearchdymincisland.github.io/perch/"><b>Website</b></a> · <a href="https://github.com/pearchdymincisland/perch/releases/latest">Download</a> · <a href="https://github.com/pearchdymincisland/perch/blob/main/LICENSE">MIT License</a></p>
+
 # Perch
 
 **Your Mac's notch, alive with the music you play.**
@@ -120,4 +122,4 @@ Because every release is the whole app: one readable file that compiles the Swif
 
 ## License
 
-No license has been chosen yet. All rights reserved for now.
+[MIT](LICENSE) — Perch is free and open source: use it, read it, change it, share it. No account, no subscription, no ads.
