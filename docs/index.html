@@ -4,7 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Perch: your Mac desktop, playing along</title>
-<meta name="claude:search" content="A landing page for Perch, a Mac music companion with a notch-style island, album-art desktop, synced lyrics, rain and a file shelf. Visitors switch demo songs and watch the whole page change. Dark, atmospheric, interactive.">
+<meta name="description" content="Perch turns the song you’re playing into the room around you: a notch-style island, an album-art desktop, synced lyrics, rain and a file shelf. Free and open source for macOS.">
+<meta property="og:title" content="Perch: your Mac desktop, playing along">
+<meta property="og:description" content="A Mac music companion that turns the song you’re playing into the room around you. Free and open source.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://pearchdymincisland.github.io/perch/">
+<meta property="og:image" content="https://pearchdymincisland.github.io/perch/desktop.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="banner.svg">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--a:#ff6a4d;--b:#4b3fd6;--ink:#f4f2f7;--mut:#f4f2f79c;--night:#07070d;--glass:#ffffff12;--edge:#ffffff26;--ease:cubic-bezier(.2,.9,.25,1.08);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -59,6 +66,10 @@ section{padding-block:110px}
 dl{display:grid;grid-template-columns:repeat(2,1fr);gap:0 48px;margin-top:28px}
 dl div{border-top:1px solid var(--edge);padding:18px 0}dt{font-weight:600}dd{color:var(--mut)}
 footer{padding-block:80px 60px;text-align:center}footer p{margin:14px auto 24px}footer small{display:block;margin-top:40px;color:var(--mut)}
+footer a{color:var(--ink)}
+footer .get{display:inline-block;font:inherit;color:var(--night);background:var(--ink);text-decoration:none;border-radius:99px;padding:11px 24px;transition:transform .25s var(--ease)}
+footer .get:hover{transform:scale(1.04)}
+footer .get:focus-visible{outline:2px solid #fff;outline-offset:3px}
 @media(max-width:800px){.split,dl{grid-template-columns:1fr}header{text-align:center}header p{margin-inline:auto}.songs{justify-content:center}section{padding-block:72px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
@@ -137,10 +148,10 @@ nav b{margin-right:auto;font-size:19px}nav a{color:var(--mut);text-decoration:no
 </section>
 
 <footer id="get">
-  <h2>Perch is in beta.</h2>
-  <p>A Mac app for Spotify and Apple Music. The price isn’t set yet, but it’s meant to be cheap.</p>
-  <button disabled>Download opens at version 1</button>
-  <small>Perch is an independent project, not affiliated with Apple or Spotify. Songs, artists and artwork on this page are made up.</small>
+  <h2>Perch is free.</h2>
+  <p>A Mac app for Spotify and Apple Music. Free and open source under the <a href="https://github.com/pearchdymincisland/perch/blob/main/LICENSE">MIT license</a> — no account, no ads, no paid tier.</p>
+  <a class="get" href="https://github.com/pearchdymincisland/perch/releases/latest">Download for Mac</a>
+  <small>Requires macOS 13 or newer and the Command Line Tools — one command builds and installs Perch. Perch is an independent project, not affiliated with Apple or Spotify. Songs, artists and artwork on this page are made up.</small>
 </footer>
 
 <script>
